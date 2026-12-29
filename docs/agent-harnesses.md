@@ -1,18 +1,13 @@
 # Agent 底座接入与本地测试
 
 Easel 将执行底座与模型供应商分开。Web **设置 → 模型配置 → 对话 → 执行引擎**
-统一选择仅聊天模式、OpenClaw、OpenCode、Codex、Hermes、DeepSeek Harness 或通用 ACP。
-标准安装默认安装并使用 OpenClaw；`bash setup.sh --dsh` / `.\setup.ps1 -Dsh` 显式选择
-DeepSeek Harness 模式；设置中可切换到已安装的其它底座，不自动安装 Codex / OpenCode / Hermes。
-仅使用 `--api` 安装或没有任何 Agent 配置的环境回退到仅聊天模式。
-已经保存的底座、旧版连接配置和已有 OpenClaw 安装继续生效，不自动切换。
-改动目前用于本地验证，不要求迁移原有凭证。
-
-在 OpenClaw 配置下看到「本机 Agent → Codex CLI」时，可点击 **配置 Codex** 跳转到
-独立执行引擎的配置预览。这个入口不会立即切换：检查模型与沙箱设置，点击
-**保存底座** 后再新建对话。Codex 的认证沿用原生 CLI 配置，不会写进 OpenClaw 的
-provider。检测到可执行文件或成功读取模型列表都不代表认证及模型访问已验证，
-应以一次真实对话成功完成为准。
+统一选择仅聊天模式、DeepSeek Harness、OpenCode、Codex、Hermes 或通用 ACP。
+标准安装默认安装并使用 DeepSeek Harness（dsh）；`bash setup.sh --api` / `.\setup.ps1 -SkipOpenClaw`
+选择仅聊天模式；设置中可切换到已安装的其它底座，不自动安装 Codex / OpenCode / Hermes。
+没有 Agent 配置的环境回退到仅聊天模式。已保存的底座选择继续生效，不自动切换。
+**OpenClaw 底座已移除**：存量 `runtime: openclaw` 配置会在读取时报
+「OpenClaw 底座已移除，请重新选择执行引擎」，原 OpenClaw 会话历史保留在
+`~/.openclaw-easel` 不迁移；请新建对话并选择 DeepSeek Harness。
 
 ## Codex 完整使用流程
 
@@ -71,8 +66,8 @@ Codex」即可重新授权。正在执行对话、连接测试或登录时，退
 `GET/POST /api/settings/harness/codex/login` 和
 `POST /api/settings/harness/codex/login/cancel`，后者必须携带当前尝试的 `id`。
 
-底座决定谁负责执行对话和工具，连接由适配器自动管理。Codex、OpenCode、Hermes、通用 ACP
-不需要再选择 API / OpenClaw 连接方式；模型供应商与认证沿用各自原生 CLI 配置。
+底座决定谁负责执行对话和工具，连接由适配器自动管理。所有执行引擎的模型供应商与认证
+沿用各自原生 CLI 配置。
 原有 API 直连整合为执行引擎列表中的 **仅聊天模式**，不再单独展示连接方式。
 选择框右侧的说明图标支持悬停和键盘聚焦，说明它直接调用模型 API、不启动 Agent，
 适合问答、写作和内容分析，但不能运行本机工具或技能。API 地址、模型与 Key 在下方配置。
@@ -80,9 +75,10 @@ Codex」即可重新授权。正在执行对话、连接测试或登录时，退
 
 ## 原生客户端交互并发上限
 
-Easel 默认不增加工具调用次数或任务总运行时间预算。可选的 OpenClaw 工具预算插件
-只有显式配置次数和时长后才注册限制钩子；未配置或空配置保持不限制。
-这不改变底座既有超时、权限或以下协议资源保护。
+## 原生客户端交互并发上限
+
+Easel 默认不增加工具调用次数或任务总运行时间预算，也不改变底座既有超时、
+权限或以下协议资源保护。
 
 Codex / ACP 的每条原生连接最多保留 64 个尚未完成的客户端请求（例如权限确认）。
 收到超限请求时，本轮以明确错误结束并关闭连接，清理待处理交互；会话池不会复用此连接。
@@ -97,25 +93,15 @@ Codex / ACP 的每条原生连接最多保留 64 个尚未完成的客户端请�
 原生请求解析、格式或参数错误（含 `INVALID_REQUEST`）使用固定提示，不回显原生
 错误正文或 `data`；其它原生错误仍沿用限长与环境凭证脱敏。
 
-## OpenClaw 执行侧工具限额（可选）
-
-需要限制每轮实际工具准入次数与执行时限时，可在 Easel 使用的 Gateway 配置中启用
-[工具预算插件](../agents/tool-budget/README.md)。插件在原生执行前预占额度，失败不退款；
-超限取消只针对同一会话中的指定执行，保留并发任务。文档包含配置、运行时核验和真实
-Gateway 验收命令，验证版本为 OpenClaw 2026.10.2 / Node 24.19。
-本插件不会随安装自动启用，不覆盖其他底座，也不在重启后保留预算。不要将已保存配置
-或单纯安装了 CLI 当成活动执行端的证明；启用前须按插件文档核验当前 Gateway。
-
 ## 设计与 PR #40
 
 PR #40 的运行时适配层思路值得保留，但其基于较早的主分支，直接覆盖会丢失后续的
-Windows 启动、API 直连、会话锁和登录修复。这次不整块合并旧文件，也不迁移原有
-OpenClaw 会话与供应商设置。内部 `Adapter.run` 契约统一事件、问答、取消和原生会话 ID：
+Windows 启动、API 直连、会话锁和登录修复。这次不整块合并旧文件。内部
+`Adapter.run` 契约统一事件、问答、取消和原生会话 ID：
 
 | 底座 | 接入方式 | 认证 | 权限 |
 | --- | --- | --- | --- |
 | 仅聊天模式 | 模型 API 直连，无需 CLI | 独立 `EASEL_DIRECT_API_*` 配置 | 无本机工具 |
-| OpenClaw | 保留现有 gateway / CLI 路径 | 原有 OpenClaw 配置 | 原有策略 |
 | OpenCode | `opencode acp`，私有 stdio ACP v1 | `opencode auth login` | OpenCode 原生策略，ACP 权限请求交由 Web 确认 |
 | Codex | `codex app-server`，私有 stdio 原生 RPC | `codex login` 或原生配置 | 默认 workspace-write，网络受限；额外授权需逐次确认 |
 | Hermes Agent | `hermes --profile easel acp`，私有 stdio ACP v1 | 由 Hermes 的独立 `easel` profile 管理 | Hermes 原生策略；Easel 权限确认只提供允许本次 / 拒绝 |
@@ -128,7 +114,7 @@ OpenClaw 会话与供应商设置。内部 `Adapter.run` 契约统一事件、�
 `@deepseek-ai/dsh`）是 DeepSeek 官方开源的 agent harness，自带文件、命令、浏览器与技能
 工具体系。Easel 通过它的标准 ACP 服务（`dsh --profile acp`，stdio JSON-RPC）接入，
 复用与 OpenCode / Hermes 相同的 ACP 适配层：会话进程池、权限确认桥、停止/超时回收与
-引擎无关的技能注入（`harness_instructions`，无需 OpenClaw 式同步）。
+引擎无关的技能注入（`harness_instructions`，无需 workspace 同步）。
 
 安装（需 Node 24.22.3+ 或 26.13.1+，dsh 0.4.0-rc.1 engines）：
 
@@ -147,7 +133,7 @@ dsh --version
 （密钥存储于 `$DSH_HOME/.credentials.yaml`，配置位于 `profiles/<profile>/cordis.patch.yml`，
 支持 DeepSeek 官方 API 及任意 OpenAI 兼容网关）。Easel 不写入、不复制、不迁移这些凭证。
 配置改动在 dsh 侧**下一轮请求即生效，无需重启**——这是它与常驻 gateway 模式
-（OpenClaw 改配置需重启网关）的关键差异。
+（常驻网关改配置需重启）的关键差异。
 
 协议差异说明：dsh 实现标准 ACP 的 `session/resume`（能力声明
 `sessionCapabilities.resume`），而不是 OpenCode / Hermes 走的旧路径 `session/load`
@@ -165,7 +151,7 @@ dsh --version
 - 工具执行：让它在 `outputs/` 生成小文件，确认 ACP 权限请求经 Web 确认
   （允许一次 / 拒绝各一次）；
 - 首轮进程 spawn 的首 token 延迟与后续轮次（进程池复用）延迟实测记录，
-  与 OpenClaw 常驻网关模式对比。
+  与常驻网关模式对比。
 
 Codex 不必通过第三方 ACP 桥接，以免丢失原生流式事件和权限控制。ACP 作为可复用适配器，
 供 OpenCode 与后续实现 ACP 的 harness 接入；非 ACP 底座可在 registry 中注册独立 Adapter。
@@ -173,31 +159,26 @@ Codex 不必通过第三方 ACP 桥接，以免丢失原生流式事件和权限
 
 ## 安装与配置
 
-安装向导默认安装或复用 OpenClaw，也可以在「是否安装或复用 OpenClaw？」处输入 `n`。
-跳过后仍安装 Easel、构建 Web，并准备浏览器登录依赖；不会安装、初始化或启动 OpenClaw，
-也不自动安装其它 Agent。无人值守安装可以显式选择：
+安装向导默认安装或复用 DeepSeek Harness（dsh，钉住版本，`EASEL_DSH_VERSION` 可覆盖），
+也可以在「是否安装或复用 DeepSeek Harness？」处输入 `n` 跳过，仅安装 Easel 与 Web
+（仅聊天模式）。无人值守安装可以显式选择：
 
 ```bash
-bash setup.sh --skip-openclaw
-# 默认安装 OpenClaw，并跳过选择提示
-bash setup.sh --openclaw
+bash setup.sh            # 默认安装 DeepSeek Harness
+bash setup.sh --dsh      # 同上，跳过选择提示
+bash setup.sh --api      # 仅聊天模式，不安装 Agent CLI
 ```
 
 Windows PowerShell：
 
 ```powershell
-.\setup.ps1 -SkipOpenClaw
-.\setup.ps1 -OpenClaw -NonInteractive
+.\setup.ps1 -Dsh -NonInteractive
+.\setup.ps1 -SkipOpenClaw -NonInteractive   # 仅 Web（仅聊天模式）
 ```
 
-安装后运行 `easel web`，在「设置 → Agent 底座 → 执行引擎」选择已检测到的 Codex / OpenCode / Hermes，
-保存后新建对话。跳过 OpenClaw 的新安装初始为「仅聊天模式」，只需使用已有原生 Agent 时，
-无需填写 OpenClaw 的 API Key；尚未选择 Agent 时也可以进入 Web、管理配置与账号，
-但对话需选择已认证的 Agent 或配置仅聊天模式的模型 API。
-重跑跳过安装不会覆盖已保存的底座、模型、沙箱或凭证，不用 `EASEL_AGENT_RUNTIME` 锁住页面选择。
-以后需要 OpenClaw，可以重新运行上述默认安装命令，再在 Web 中自行切换。
-Linux / macOS 原有 `--api` 参数保留，用于显式设置仅聊天模式的传输兼容配置；
-它与不改已有传输配置的 `--skip-openclaw` 不同。
+安装后运行 `dsh web`，在「设置 → 模型」保存 DeepSeek API Key；随后 `easel web` 新建对话即可使用。
+尚未配置 Key 时也可以进入 Web、管理配置与账号，但对话需要 Key 或切换到已认证的其它引擎。
+重跑安装不会覆盖已保存的底座、模型、沙箱或凭证，不用 `EASEL_AGENT_RUNTIME` 锁住页面选择。
 
 在运行 Web 的同一服务器账户下安装所需 CLI，并完成原生认证：
 
@@ -241,8 +222,8 @@ CLI 需要在 Web 的 PATH 中。`easel web` 在非交互启动遗漏 PATH 时�
 常见的 npm、nvm、fnm、Volta、用户本地与 OpenCode 安装目录，包括自定义 npm 前缀、
 用户 `.npmrc` 和 Windows 的 `%APPDATA%\npm`。macOS 会兼顾 Homebrew 安装路径。
 只补充 Web 子进程缺失的 PATH，不覆盖已有 CLI 的优先级，不修改系统环境或任何 Agent 配置。
-OpenClaw 的 npm 入口优先使用同目录的 Node，避免系统旧 Node 影响恢复的安装；
-Windows 的 npm shim 使用 Node 或原生程序调用，不通过 shell 拼接命令。
+各 npm 入口（dsh / OpenCode / Codex）优先使用同目录的 Node，避免系统旧 Node
+影响恢复的安装；Windows 的 npm shim 使用 Node 或原生程序调用，不通过 shell 拼接命令。
 OpenCode Windows npm 入口兼容 V2 `@opencode/cli` 和 V1 `opencode-ai`，按照 PATH
 命中的 `.cmd` / `.bat` 实际引用的包和入口启动，不在两个包之间盲目回退。缺失或
 无法识别的入口需重新安装并检查 PATH；若 V1/V2 共存且出现原生数据库版本错误，
@@ -251,11 +232,9 @@ OpenCode Windows npm 入口兼容 V2 `@opencode/cli` 和 V1 `opencode-ai`，按�
 但未安装的底座不能保存为当前引擎。配置读取失败时可以点击「重新读取」，无需先切换底座。
 自动查找限于运行 Web 的账户及已指定的安装路径，不读取其它用户的登录配置；
 自定义服务账户、容器或其它目录安装仍需设置该进程的 PATH 并重启 Web。
-选择 OpenClaw 后下方展示 API 配置；OpenCode 展示原生模型设置，
-认证仍由其原生 CLI 管理，不把 OpenClaw 的 API Key 复制过去。设置保存到
+所有引擎的认证均由其原生 CLI 管理，Easel 不复制任何 API Key。设置保存到
 `outputs/_harness/config.json`，不修改 README、项目 `.env` 中的供应商凭证、
-`opencode.json` 或 Codex 配置。从旧版 API 模式切回 OpenClaw 时只归一化
-`EASEL_CHAT_TRANSPORT`，不删除独立 API 凭证。模型覆盖留空时沿用 CLI 原生默认；OpenCode 模型通常是
+`opencode.json` 或 Codex 配置。模型覆盖留空时沿用 CLI 原生默认；OpenCode 模型通常是
 `provider/model`。环境变量 `EASEL_AGENT_RUNTIME` 可固定底座，此时 Web 禁止覆盖。
 
 通用 ACP 的启动参数只能通过服务器上的 `outputs/_harness/acp.json` 配置，
@@ -272,33 +251,32 @@ Web 不提供任意命令输入。内容是 JSON argv 数组，不走 shell。�
 
 - 切换前必须结束或停止所有运行中任务；切换后新建对话，不在已有会话中悄悄换边。
 - 原生会话 ID 与底座持久化绑定，服务重启后续接同一原生会话。
-- 旧 OpenClaw / API 对话通过原有历史、transport pin 和结果文件识别。
+- 已移除的 OpenClaw 会话在读取绑定时明确报错，不迁移原生历史；API 直连会话通过历史文件识别。
 - 浏览器 SSE 断开不取消后台 Agent；可用现有 job 回放和 last 接口取回结果。
 - Web 的 Codex / OpenCode / ACP 按对话复用私有 stdio 进程，连续追问不重复握手或加载历史。
   空闲 5 分钟自动回收，最多保留 8 个空闲进程；下一轮按原生 ID 续接，而非新建历史。
   显式停止、超时、协议错误、配置变更、删除对话和服务关闭回收相应进程。
   CLI 单次执行仍在结束后回收进程；不自动重试失败的原生会话为新会话。
 - 删除 Easel 的对话绑定不会删除 Codex / ACP 的原生历史。
-- Easel 提供统一技能目录、Python 环境与输出目录提示，不把 OpenClaw 的 slash 命令当成其他 CLI 的原生命令。
+- Easel 提供统一技能目录、Python 环境与输出目录提示，不把任何引擎的私有命令当成其他 CLI 的原生命令。
 - 内置技能统一存于 `skills/builtin/`，跨技能共享层仍为 `skills/shared/`。
-  Windows 安装、OpenClaw 同步、脚本示例和检查入口使用相同路径。
+  Windows 安装与脚本示例使用相同路径。
   Web 启动 Agent 的 cwd 固定为实际安装的 Easel 根目录，不接受用户传入工作目录。
   共享身份、业务规则和人格说明位于 `agents/workspace/`，不绑定某个引擎。
-  OpenClaw 沿用 `bash agents/sync.sh` 同步；Codex 通过原有 `developerInstructions`、
-  OpenCode / ACP 通过原有消息前缀加载全部工作区 Markdown，再追加当前引擎与运行时路径。
+  所有引擎通过消息前缀加载全部工作区 Markdown，再追加当前引擎与运行时路径。
   仅聊天模式没有文件执行能力，不能声明已经加载或执行本地技能。
 - Web 展示的聊天记录保存在当前浏览器本地，原生上下文按服务器持久化的会话 ID 续接；
   刷新或 Web 重启不会新建原生会话，但清空浏览器数据或换浏览器不等同于迁移聊天记录。
 - ACP 不声明客户端文件 / terminal 能力，因此依赖客户端代执行这些工具的 Agent 暂不支持；
   需要 Agent 自带工具。协议版本必须是 ACP v1；历史续接要求 `loadSession`。
 - “CLI 已安装”不是认证成功或模型在线的证明；用实际消息或 `easel ping` 验证。
-- `easel chat`、`easel skill`、`easel ping` 使用所选底座。新底座不需要 OpenClaw gateway。
+- `easel chat`、`easel skill`、`easel ping` 使用所选底座。
 
 ## 验收建议
 
 ### API 配置与模型选择
 
-- 执行引擎选择 OpenClaw 或仅聊天模式后，会立即显示该引擎自己的 API 配置，
+- 执行引擎选择仅聊天模式后，会立即显示该引擎自己的 API 配置，
   不需要先切换正在使用的底座。修改 API 前先点击“保存底座”，再保存下方配置；
   仅预览不会更改当前引擎、密钥或模型。
 - Codex、OpenCode 和 Hermes 的“模型覆盖”提供下拉框，点击“拉取模型”才启动原生 CLI
@@ -309,15 +287,15 @@ Web 不提供任意命令输入。内容是 JSON argv 数组，不走 shell。�
   留空沿用原生 CLI 默认模型。保存后请新建对话，原有历史仍绑定原底座与会话。
   读取列表失败时保留原有模型设置；原生认证仍由对应 CLI 管理。
 
-1. 先用原有 OpenClaw 对话确认没有回归。
+1. 先用 DeepSeek Harness 对话确认基本流程。
 2. 设置切换到新底座，新建对话让它仅回复一段文字。
 3. 同一对话再问上一轮内容，刷新页面 / 重启 Web 后再续接。
 4. 让它读取公开技能说明，再生成小文件到 `outputs/`，确认没有虚构工具执行。
 5. 对实际出现的额外权限请求分别拒绝、允许一次；不要使用发布等不可逆动作做初测。
 6. 点击停止，确认可立即再发消息；检查断线回放和错误提示。
-7. 切回 OpenClaw，确认原有对话历史仍能续接。
+7. 切换到另一个底座再切回，确认 DeepSeek Harness 的原生会话仍能续接。
 
-首次接入不承诺所有 OpenClaw 专属工具或供应商设置在其他 harness 中完全等价。
+首次接入不承诺各底座的专属工具或供应商设置完全等价。
 原生 CLI 和协议更新后应重新运行协议测试、完整 Python 测试与前端构建。
 
 ## 本次本地验证

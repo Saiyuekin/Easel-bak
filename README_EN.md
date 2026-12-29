@@ -24,7 +24,7 @@
 
 <p align="center">
   <a href="https://zju-real.github.io/Easel/"><img src="https://img.shields.io/badge/Easel-Project_Page-F05A3C?style=flat-square&logo=googlechrome&logoColor=white" alt="Easel Project Page"></a>
-  <img src="https://img.shields.io/badge/OpenClaw-powered-111827?style=flat-square" alt="Powered by OpenClaw">
+  <img src="https://img.shields.io/badge/DeepSeek%20Harness-ACP-111827?style=flat-square" alt="DeepSeek Harness via ACP">
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.10+">
   <a href="docs/skill-function-mapping.md"><img src="https://img.shields.io/badge/Skills-113-0F9D8A?style=flat-square" alt="113 Skills"></a>
   <a href="https://github.com/ZJU-REAL/Easel/stargazers"><img src="https://img.shields.io/github/stars/ZJU-REAL/Easel?style=flat-square&color=F6C344" alt="GitHub Stars"></a>
@@ -41,7 +41,7 @@
 
 ## 🎨 What Is Easel?
 
-Easel is an open-source content workspace for social media creators. It connects an OpenClaw Agent, account profiles, content Skills, and real media tools, enabling the Agent to produce and archive content instead of merely explaining what to do, with direct or on-demand publishing when needed.
+Easel is an open-source content workspace for social media creators. It connects a DeepSeek Harness Agent, account profiles, content Skills, and real media tools, enabling the Agent to produce and archive content instead of merely explaining what to do, with direct or on-demand publishing when needed.
 
 Think of Easel as a content partner that remembers your positioning, audience, voice, platform constraints, preferences, and past performance. It stays with you from trend discovery through publishing, then carries what it learns into the next creation cycle.
 
@@ -57,8 +57,10 @@ EASEL_DIRECT_API_KEY=your-real-gateway-key
 
 Use a base URL including `/v1`, not the full `/chat/completions` URL. Leave the key empty for gateways without authentication.
 
-- `bash setup.sh` uses OpenClaw by default. A complete independent configuration creates the `local-api` provider with OpenClaw's tool runtime and permits requests to the configured private gateway. The model must support tool calling. Configure `.env` before installation; there is no terminal model-selection wizard.
-- `bash setup.sh --api` skips OpenClaw installation, skills synchronization, and Gateway startup. Alternatively, select **API direct** in the Web model settings, or set `EASEL_CHAT_TRANSPORT=api` manually.
+- `bash setup.sh` installs DeepSeek Harness (dsh) by default; engine credentials and
+  models are configured in dsh itself (`dsh web` → Settings → Models) and take effect
+  for Easel on the next turn without restarts.
+- `bash setup.sh --api` selects the chat-only mode (direct model API, no tool execution).
 - Direct mode supports streaming chat, separate multi-turn history, profiles, text/image attachments, stop, and reconnection. It cannot execute local tools, skills, or publishing. Start a new conversation after changing modes.
 - Direct configuration only reads `EASEL_DIRECT_API_*`; it never falls back to `OPENAI_*`. CLI `chat`, `ping`, and `doctor` recognize direct mode. `ping` verifies actual connectivity; a configured badge alone does not.
 
@@ -206,17 +208,15 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\.venv\Scripts\easel.exe web
 ```
 
-The Windows installer uses `winget` to install missing system tools when available, creates `.venv`, installs Python and frontend dependencies, builds the Web UI, and installs Playwright Chromium. Easel uses an isolated `easel` OpenClaw profile. Windows PowerShell 5.1 is supported. Native installation and the Web/CLI entry points are available; broader Windows compatibility across individual skills and browser publishing is still being improved.
+The Windows installer uses `winget` to install missing system tools when available, creates `.venv`, installs Python and frontend dependencies, builds the Web UI, and installs Playwright Chromium. The installer also installs DeepSeek Harness globally. Windows PowerShell 5.1 is supported. Native installation and the Web/CLI entry points are available; broader Windows compatibility across individual skills and browser publishing is still being improved.
 
-`bash setup.sh` is a rerunnable installer. It detects and reuses an existing local OpenClaw
-installation without touching `~/.openclaw/`; Easel uses its isolated `~/.openclaw-easel/` profile.
+`bash setup.sh` is a rerunnable installer. It detects and reuses an existing dsh
+installation and initializes the DeepSeek Harness execution engine for new installs.
 
-**Configure your model API key in the browser — the installer no longer asks for it in the terminal.**
-After installing, run `easel web`; on first open it takes you straight to *Settings → Model config*.
-Enter your key and save, and Easel writes the OpenClaw configuration and restarts the gateway for you
-— no need to rerun `setup.sh`. The panel can also list a provider's available models and run a
-connectivity self-test, neither of which the old terminal prompt could do. Alternatively, copy
-`.env.example`, fill in a key, and run `easel doctor` to re-check.
+**Engine credentials live in dsh itself — the installer never asks for them.**
+After installing, run `dsh web`, open *Settings → Models*, and save your DeepSeek API key
+(also supports any OpenAI-compatible gateway). Key or model changes take effect for Easel
+on the next turn without restarts. Then run `easel web` and start a conversation.
 
 The installer is fully non-interactive apart from one question (whether to create `.venv`, which takes
 its default when stdin is not a TTY), so it is safe for CI. Non-fatal problems — FFmpeg, Chromium,
@@ -225,9 +225,7 @@ gateway startup, missing model config — are collected into a summary at the en
 Set `EASEL_SETUP_STRICT=1` to turn those warnings back into hard failures.
 
 On Windows, detailed pip, npm, and Chromium output is kept under `outputs/_install/logs/`.
-The terminal shows phase progress and elapsed time, then prints the log tail on failure. When
-the installer changes OpenClaw configuration, it restarts the Easel Gateway so the running
-process loads the new settings.
+The terminal shows phase progress and elapsed time, then prints the log tail on failure.
 
 In an interactive PowerShell terminal, the installer enables a lightweight TUI. Use the arrow
 keys to choose the installation mode, model service, and retry, skip, or abandon actions after a
@@ -269,13 +267,8 @@ New rows default to off, while existing declarations are shown. Disabling reason
 `reasoning: false` and removes only reasoning-related compatibility keys, preserving other
 capabilities. Omitting `thinking` from the save API preserves existing declarations; enabling
 it preserves existing effort mappings rather than guessing supported effort levels.
-The format is stored as OpenClaw's `compat.thinkingFormat`; actual wire parameters depend
-on its version and model adapter. For example, OpenClaw 2026.9.8 may still send only
-`reasoning_effort` for generic custom models; this is not an arbitrary dialect converter.
-This declares capability, not verified upstream support, and does not override
-`EASEL_THINKING_LEVEL=off`. The switch is not available in direct API mode.
-For a current model explicitly marked `reasoning: false`, Web uses `--thinking off`
-when invoking the OpenClaw CLI rather than requesting an unsupported `medium` level.
+Thinking parameters are governed by dsh's provider configuration; Easel makes no
+additional declarations about them.
 
 | Capability | Configuration | Additional dependency |
 |---|---|---|
@@ -296,9 +289,9 @@ The Publishing Center offers **Automatic publishing / Human-reviewed publishing*
 | `easel web [--port 7860]` | Start the Web workspace |
 | `easel chat` | Start a multi-turn terminal conversation and select an account profile |
 | `easel skill <name> -i "..." [-p <profile>]` | Run a Skill directly; input may also be a file path |
-| `easel doctor` | Check Python, Node.js, OpenClaw, and essential configuration |
-| `easel ping` | Check the gateway and Agent connection |
-| `easel gateway start\|stop\|restart\|status\|logs` | Manage the OpenClaw gateway |
+| `easel doctor` | Check Python, Node.js, the execution engine, and essential configuration |
+| `easel ping` | Check the current engine's model connectivity |
+
 
 ```bash
 easel skill quality-gate -i "Review this social media post"
@@ -331,9 +324,9 @@ Easel/
 └── docs/                     Specifications, capability map, and architecture docs
 ```
 
-Easel uses an isolated `easel` OpenClaw profile and does not overwrite an existing OpenClaw setup. The Web workspace defaults to port `7860`; the gateway port is chosen by OpenClaw (non-default profiles get a hashed port — `easel` → `37289`, not `18789`) and is resolved automatically by Easel.
+The Web workspace defaults to port `7860`. The execution engine (DeepSeek Harness) has no resident gateway: Easel starts a `dsh --profile acp` subprocess per conversation and reuses it, with no fixed port. dsh keeps its own configuration and credentials under `$DSH_HOME`.
 
-Hermes Agent is also available in **Settings → Agent runtime**, through its native ACP server and a separate `easel` profile. Credentials stay in Hermes; the default OpenClaw setup remains available. See [the Harness guide](docs/agent-harnesses.md).
+Hermes Agent is also available in **Settings → Agent runtime**, through its native ACP server and a separate `easel` profile. Credentials stay in Hermes. See [the Harness guide](docs/agent-harnesses.md).
 
 ## 📑 Documentation
 

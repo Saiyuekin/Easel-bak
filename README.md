@@ -24,7 +24,7 @@
 
 <p align="center">
   <a href="https://zju-real.github.io/Easel/"><img src="https://img.shields.io/badge/Easel-Project_Page-F05A3C?style=flat-square&logo=googlechrome&logoColor=white" alt="Easel Project Page"></a>
-  <img src="https://img.shields.io/badge/OpenClaw-powered-111827?style=flat-square" alt="Powered by OpenClaw">
+  <img src="https://img.shields.io/badge/DeepSeek%20Harness-ACP-111827?style=flat-square" alt="DeepSeek Harness via ACP">
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.10+">
   <a href="docs/skill-function-mapping.md"><img src="https://img.shields.io/badge/Skills-113-0F9D8A?style=flat-square" alt="113 Skills"></a>
   <a href="https://github.com/ZJU-REAL/Easel/stargazers"><img src="https://img.shields.io/github/stars/ZJU-REAL/Easel?style=flat-square&color=F6C344" alt="GitHub Stars"></a>
@@ -41,7 +41,7 @@
 
 ## 🎨 Easel 是什么
 
-Easel 是一个面向社交媒体创作者的开源内容工作台。它把 OpenClaw Agent、账号画像、内容技能和真实的媒体工具接在一起，让 Agent 不只回答“应该怎么做”，而是直接把内容做出来并归档，且可实现直接/按需发布。
+Easel 是一个面向社交媒体创作者的开源内容工作台。它把 DeepSeek Harness Agent、账号画像、内容技能和真实的媒体工具接在一起，让 Agent 不只回答“应该怎么做”，而是直接把内容做出来并归档，且可实现直接/按需发布。
 
 你可以把它理解成一个会记住你的内容搭档：它了解账号定位、受众、风格、平台限制和历史表现，从热点发现一直陪你做到发布，再把结果带回下一次创作。
 
@@ -218,7 +218,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\setup.ps1
 ```
 
-Windows 安装器会优先通过 `winget` 自动安装缺失的 Python 3.10+、Node.js 24.22.1+（24.x）、26.12.1+（26.x）或 27+、Git 和 FFmpeg；25.x 不兼容。如果系统没有 `winget`，再使用官方安装器安装并加入 PATH。随后安装器会创建项目内 `.venv`，安装 Python/Node 依赖、前端生产包和 Playwright Chromium，并使用独立的 `easel` OpenClaw profile。安装完成后可运行 `.venv\Scripts\easel.exe doctor` 检查环境。
+Windows 安装器会优先通过 `winget` 自动安装缺失的 Python 3.10+、Node.js 24.22.3+（24.x）、26.13.1+（26.x）或 27+、Git 和 FFmpeg。如果系统没有 `winget`，再使用官方安装器安装并加入 PATH。随后安装器会创建项目内 `.venv`，安装 Python/Node 依赖、前端生产包、Playwright Chromium，并全局安装 DeepSeek Harness（`@deepseek-ai/dsh`）。安装完成后可运行 `.venv\Scripts\easel.exe doctor` 检查环境。
 
 安装器支持 Windows 自带的 PowerShell 5.1，安装后可直接运行 `.venv\Scripts\easel.exe web` 启动工作台。原生安装与 Web/CLI 入口已经提供；各技能及浏览器发布的 Windows 全链路兼容仍在持续完善。
 
@@ -226,11 +226,11 @@ Windows 安装器会优先通过 `winget` 自动安装缺失的 Python 3.10+、N
 
 1. 检查 Python、Python `venv`、Node.js 和 Git；FFmpeg 缺失时会尝试通过系统包管理器安装，装不上只会降级提示（视频/音频类技能不可用），不再中断安装。
 2. 询问是否创建或复用项目虚拟环境 `.venv/`；默认选择 `Y`。如果系统缺少 `venv`，会提示安装对应系统包（例如 Debian/Ubuntu 的 `python3-venv`）。
-3. 检查或安装 OpenClaw，并创建独立的 `easel` profile，不覆盖用户已有的 `~/.openclaw/`。
+3. 检查或安装 DeepSeek Harness CLI（dsh，钉住版本；npm 镜像缺包时自动回退官方源）。
 4. 安装 Python、Web、媒体和浏览器发布依赖，构建 React Web 工作台并安装 Chromium。Python 依赖与前端构建失败会停止；Chromium 下载失败只降级提示（浏览器登录/发布不可用）。
-5. 同步 skills、校验 OpenClaw 配置并启动 gateway。
+5. 将执行引擎初始化为 DeepSeek Harness；已保存的引擎选择不会被覆盖。
 
-**模型 API Key 在浏览器里配，安装器不再在终端询问。** 装完运行 `easel web`，首次打开会直接停在「设置 → 模型配置」，填入 Key 保存即可 —— Easel 会自动写好 OpenClaw 配置并重启 gateway，不需要再跑一遍 `setup.sh`。相比终端向导，这里还能拉取可用模型列表、做连通性自测。也可以直接编辑 `.env` 填好 Key，再运行 `easel doctor` 复检。
+**执行引擎的模型与 API Key 在 dsh 中配置，安装器不在终端询问。** 装完运行 `dsh web`，在「设置 → 模型」的 DeepSeek 卡片粘贴 API Key 保存即可（也支持任意 OpenAI 兼容网关）；Key 与模型的改动对 Easel 下一轮对话即时生效，无需重启。随后 `easel web` 新建对话即可使用。仅聊天模式（`bash setup.sh --api`）则在 Web「设置 → 模型配置」中填写直连 API。
 
 安装器全程非交互（只有「是否创建 `.venv`」一问，非交互环境下按默认值），适合 CI 与自动化。非致命问题（FFmpeg、Chromium、gateway 启动、模型未配置等）会收集起来在结尾汇总，并写入 `outputs/_install/last-install.json` 供 `easel doctor` 复述，安装本身仍以 0 退出。若希望这些问题直接让安装失败，设 `EASEL_SETUP_STRICT=1`。
 
@@ -284,18 +284,12 @@ OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_MODEL=gpt-4o
 ```
 
-如果聊天 API 不提供向量模型，请单独配置 Embedding API；否则 OpenClaw 会默认请求 `text-embedding-3-small`，可能得到“模型不可用”。不配置独立向量 API 时，Easel 会显式使用关键词记忆检索，不会反复请求聊天端点的 embedding 模型：
+如果聊天 API 不提供向量模型，请单独配置 Embedding API；不配置独立向量 API 时，Easel 会使用关键词记忆检索，不会请求聊天端点的 embedding 模型：
 
 ```dotenv
 EASEL_EMBEDDING_API_KEY=你的向量_API_Key
 EASEL_EMBEDDING_BASE_URL=https://your-embedding-provider.example/v1
 EASEL_EMBEDDING_MODEL=你的向量模型名
-```
-
-修改向量 provider 或模型后，使用对应 profile 重建一次索引：
-
-```bash
-openclaw --profile easel memory index --force
 ```
 
 或者使用其他 Anthropic-compatible 服务：
@@ -306,21 +300,9 @@ EASEL_LLM_BASE_URL=https://你的服务地址/v1
 CLAUDE_MODEL=你的模型名
 ```
 
-安装器会把这些标准配置同步到 OpenClaw。OpenClaw 支持但 Easel 没有预设环境变量映射的其他 provider，
-可以按 OpenClaw 自身的 provider/auth 配置方式配置；Easel 不会覆盖这些自定义配置。
-
-在 Web 设置的聊天通道中，自定义供应商可勾选“该模型会思考”，保存后会写入模型的
-`reasoning: true`。OpenAI 兼容协议还可选择思考格式（OpenAI、DeepSeek 等），需与上游
-接口实际支持的格式一致；原生 Anthropic 协议使用其自身的思考格式，无需另选。
-新增行默认关闭，避免对非推理模型发送不支持的参数；已有声明会回显。取消勾选会写入
-`reasoning: false`，仅移除该模型的思考相关兼容项，不影响工具等其它能力声明。
-保存 API 不传 `thinking` 时保持原有声明；启用时保留已有努力档位映射，不推测上游支持的档位。
-思考格式会写入 OpenClaw 的 `compat.thinkingFormat`，实际发送哪些参数由其版本和模型适配器决定；
-例如 OpenClaw 2026.9.8 对普通自定义模型仍可能只发送 `reasoning_effort`，不是任意方言转换器。
-这只是能力声明，不保证网关支持推理，亦不覆盖 `EASEL_THINKING_LEVEL=off`；
-API 直连模式不提供此 OpenClaw 专用开关。
-对显式声明 `reasoning: false` 的当前模型，Web 调用 OpenClaw CLI 时会使用 `--thinking off`，
-避免禁用后仍请求不支持的 `medium` 档位。
+执行引擎的模型与供应商在 dsh 自身设置中管理（支持 DeepSeek 官方 API 及任意
+OpenAI 兼容 / Anthropic Messages 网关）；Easel 不写入、不复制这些凭证。
+思考参数等模型能力开关由 dsh 的 provider 配置决定，Easel 不做二次声明。
 
 `.env.example` 还列出了视频、音乐、语音等可选模型配置。只需要配置实际使用的能力，也可以在 Web
 工作台的“技能库”中填写；没有配置的媒体 Skill 不会影响聊天、策划和文本创作。常见可选项包括：
@@ -344,9 +326,8 @@ API 直连模式不提供此 OpenClaw 专用开关。
 | `easel web [--port 7860]` | 启动 Web 工作台 |
 | `easel chat` | 在终端开启多轮对话并选择账号画像 |
 | `easel skill <name> -i "..." [-p <画像>]` | 直接运行指定 Skill；输入也可以是文件路径 |
-| `easel doctor` | 检查 Python、Node.js、OpenClaw 和关键配置 |
-| `easel ping` | 检查 gateway 与 Agent 连通性 |
-| `easel gateway start\|stop\|restart\|status\|logs` | 管理 OpenClaw gateway |
+| `easel doctor` | 检查 Python、Node.js、执行引擎与关键配置 |
+| `easel ping` | 检查当前执行引擎的模型连通性 |
 
 所有技能都通过 Easel 的 Agent 执行。Agent 会读取对应 `SKILL.md`，调用脚本和工具，并把产物保存到 `outputs/`。
 
@@ -379,11 +360,11 @@ Easel/
 ├── assets/                   品牌、README 媒体与用户导入素材
 ├── profiles/                 账号画像（每个画像一个目录）
 ├── outputs/                  内容项目与最终产物
-├── agents/                   共享 Agent 工作区、底座配置与同步脚本
+├── agents/                   共享 Agent 工作区（AGENTS.md / SOUL.md，引擎无关）
 └── docs/                     能力规范、能力地图与架构文档
 ```
 
-Easel 使用独立的 `easel` OpenClaw profile，不会覆盖你本机已有的 OpenClaw 配置。Web 默认运行在 `7860`；gateway 端口由 OpenClaw 决定（非默认 profile 会分配哈希端口，如 `easel` → `37289`，不是 `18789`），Easel 会自动解析，无需手配。
+Web 默认运行在 `7860`。执行引擎（DeepSeek Harness）没有常驻网关：每个会话由 Easel 按需启动 `dsh --profile acp` 子进程并复用，不占用固定端口。dsh 自身的配置与凭证存放在 `$DSH_HOME`，与 Easel 互不干扰。
 
 也可在「设置 → Agent 底座」选择 Hermes Agent。手动安装 Hermes 并启用 ACP：`hermes pm install --extra acp`；先用 `hermes profile list` 检查 `easel` profile，若不存在再运行 `hermes profile create easel --no-skills`，随后用 `hermes --profile easel setup` 配置。已有同名 profile 时先确认用途和状态，不要覆盖或删除。Easel 通过 Hermes CLI 选择该 profile，模型凭证仍由 Hermes 管理，不会复制默认 profile 或 Easel `.env` 中的模型凭证。profile 隔离 Hermes 自身配置和会话，不是操作系统沙箱；工具仍以运行 Easel 的账户权限访问文件。运行 `python -m easel.commands.hermes_skills` 可将缺失的内置技能目录复制到该 profile；脚本会通过 Hermes CLI 解析准确路径，且已有同名技能会原样保留。详见[Agent 底座配置](docs/agent-harnesses.md)。
 
