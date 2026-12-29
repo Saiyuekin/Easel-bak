@@ -65,9 +65,22 @@ def _version_directories(root: Path, pattern: str) -> list[Path]:
     return [directory for version, directory in sorted(versions, reverse=True)]
 
 
-def _installation_directories(environment: dict[str, str], home: Path) -> list[Path]:
-    from easel.openclaw_cmd import _npmrc_prefix
+def _npmrc_prefix(path: Path) -> Path | None:
+    """从 .npmrc 读 prefix=（支持 #/; 注释与尾随空白）；文件不存在或未配置返回 None。"""
+    try:
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            stripped = line.strip()
+            if stripped.startswith(("prefix=", "prefix =")):
+                value = stripped.split("=", 1)[1].strip().strip('"')
+                if value:
+                    path_value = Path(value).expanduser()
+                    return path_value.resolve() if path_value.is_absolute() else path_value
+    except OSError:
+        pass
+    return None
 
+
+def _installation_directories(environment: dict[str, str], home: Path) -> list[Path]:
     directories = []
     prefixes = []
     for variable in ("EASEL_NPM_GLOBAL_PREFIX", "npm_config_prefix", "NPM_CONFIG_PREFIX"):

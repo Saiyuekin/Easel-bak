@@ -1,4 +1,4 @@
-"""Harness registry; OpenClaw retains its existing gateway/session implementation."""
+"""Harness registry for every supported execution engine."""
 from __future__ import annotations
 
 import asyncio
@@ -12,7 +12,6 @@ from .codex import CodexAdapter
 from .commands import acp_command, base_command
 from .store import settings
 
-OPENCLAW = Descriptor("openclaw", "OpenClaw", "gateway / CLI", "运行原有安装流程")
 CHAT_ONLY = Descriptor("api", "仅聊天模式", "模型 API 直连", "在模型配置中填写地址、模型与 Key")
 ADAPTERS = {adapter.descriptor.id: adapter for adapter in
             (OpenCodeAdapter(), CodexAdapter(), ACPAdapter(), HermesAdapter(), DeepSeekAdapter())}
@@ -20,21 +19,17 @@ ADAPTERS = {adapter.descriptor.id: adapter for adapter in
 
 def adapter(runtime: str):
     if runtime not in ADAPTERS:
-        raise HarnessError("此 Agent 使用原有 OpenClaw 通道，或未注册")
+        raise HarnessError("此 Agent 底座未注册，请在设置中选择已支持的执行引擎")
     return ADAPTERS[runtime]
 
 
 def describe(runtime: str) -> dict:
-    descriptor = CHAT_ONLY if runtime == "api" else OPENCLAW if runtime == "openclaw" else adapter(runtime).descriptor
+    descriptor = CHAT_ONLY if runtime == "api" else adapter(runtime).descriptor
     from dataclasses import asdict
     result = asdict(descriptor)
     try:
         if runtime == "api":
             pass
-        elif runtime == "openclaw":
-            from easel.openclaw_cmd import openclaw_base_cmd
-            openclaw_base_cmd.cache_clear()
-            openclaw_base_cmd()
         elif runtime == "acp":
             acp_command(Path(__file__).resolve().parents[2])
         elif runtime == "deepseek":

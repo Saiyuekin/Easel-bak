@@ -16,7 +16,7 @@ from easel.timeouts import TIMEOUT_RUN_STORE
 
 
 SCHEMA_VERSION = 3
-BACKENDS = frozenset({"openclaw", "direct_api", "deepseek", "codex", "opencode", "acp", "hermes"})
+BACKENDS = frozenset({"direct_api", "deepseek", "codex", "opencode", "acp", "hermes"})
 _FINAL = frozenset({"succeeded", "failed", "cancelled", "interrupted", "unknown"})
 _TRANSITIONS = {"queued": {"running", "failed", "cancelled"}, "running": _FINAL}
 

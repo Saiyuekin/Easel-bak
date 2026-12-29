@@ -9,7 +9,8 @@ from pathlib import Path
 
 from .base import HarnessError
 
-IDS = ("api", "openclaw", "deepseek", "opencode", "codex", "acp", "hermes")
+IDS = ("api", "deepseek", "opencode", "codex", "acp", "hermes")
+REMOVED = ("openclaw",)
 CODEX_EFFORTS = ("", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 
 
@@ -41,21 +42,22 @@ def write_json(path: Path, data: dict) -> None:
 
 def settings(outputs: Path, env: dict[str, str]) -> dict:
     data = read_json(outputs / "_harness" / "config.json")
-    state_dir = Path(env.get("EASEL_OPENCLAW_STATE_DIR") or Path.home() / ".openclaw-easel")
-    legacy = "EASEL_CHAT_TRANSPORT" in env or (state_dir / "openclaw.json").is_file()
-    default = "openclaw" if legacy else "api"
-    runtime = env.get("EASEL_AGENT_RUNTIME", data.get("runtime", default))
-    if not isinstance(runtime, str) or runtime.strip().lower() not in IDS:
+    runtime = env.get("EASEL_AGENT_RUNTIME", data.get("runtime", "api"))
+    if not isinstance(runtime, str):
         raise HarnessError("未知 Agent 底座，请在设置中选择已支持的底座")
     runtime = runtime.strip().lower()
-    if runtime == "openclaw" and env.get("EASEL_CHAT_TRANSPORT", "").strip().lower() == "api":
-        runtime = "api"
+    if runtime in REMOVED:
+        raise HarnessError("OpenClaw 底座已移除，请在设置 → 执行引擎重新选择"
+                           "（推荐 DeepSeek Harness）；原 OpenClaw 历史不迁移")
+    if runtime not in IDS:
+        raise HarnessError("未知 Agent 底座，请在设置中选择已支持的底座")
     models = data.get("models", {})
     if not isinstance(models, dict) or any(
-            key not in IDS or not isinstance(value, str) or len(value) > 240
+            not isinstance(value, str) or len(value) > 240
             or any(ord(character) < 32 for character in value)
             for key, value in models.items()):
         raise HarnessError("Agent 模型设置格式无效")
+    models = {key: value for key, value in models.items() if key in IDS}
     sandbox = data.get("sandbox", "workspace-write")
     if sandbox not in ("read-only", "workspace-write"):
         raise HarnessError("Agent 权限设置无效，只允许只读或工作区写入")
@@ -76,6 +78,9 @@ def binding_path(sessions: Path, key: str) -> Path:
 
 def binding(sessions: Path, key: str) -> dict:
     record = read_json(binding_path(sessions, key))
+    if record and record.get("runtime") in REMOVED:
+        raise HarnessError("此会话属于已移除的 OpenClaw 底座，请新建对话；原历史保留在"
+                           " ~/.openclaw-easel，不会自动迁移或删除")
     if record and (record.get("runtime") not in IDS
                    or not isinstance(record.get("native_id"), str)):
         raise HarnessError("Agent 会话记录格式无效，不会自动重置历史")
