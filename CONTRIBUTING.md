@@ -31,6 +31,7 @@ python -m pytest tests/                      # 核心单测（不会调用真实
 ## 代码约定
 
 - Python ≥ 3.10；Web 为 FastAPI + React（`web/`），CLI 入口在 `easel/`。
+- `web/frontend/dist/` 预构建产物随分支提交（部署可能只拉分支、不跑 Node 构建）；改过 `web/frontend/src/` 后必须 `cd web/frontend && npm ci && npm run build` 并一并提交 `dist/`，确保页面不是旧版回退界面。
 - 超时只改 [`easel/timeouts.py`](easel/timeouts.py) 单一真相源，不要在调用处各写各的。
 - OpenClaw 的缺陷跟随上游修复，不在本仓库内置补丁；环境问题沉淀到 `easel doctor` 或 [known-issues](docs/known-issues.md)。
 - 凭证不进仓库：`.env` 不入库；测试不得调用真实模型、真实平台或外部消息渠道。

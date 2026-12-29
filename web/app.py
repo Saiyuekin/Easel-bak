@@ -357,6 +357,10 @@ AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
 async def _lifespan(_app: FastAPI):
     """应用生命周期：关机时回收公众号扫码进程（替代已弃用的 on_event）。"""
     global _HARNESS_LOOP
+    if not (REACT_DIR / "index.html").is_file():
+        print("⚠ 前端未构建：web/frontend/dist/index.html 缺失，Web 将回退旧版静态页面（功能不完整）。"
+              "请运行 bash setup.sh 或 cd web/frontend && npm ci && npm run build 后重启 Easel。",
+              file=sys.stderr, flush=True)
     _HARNESS_LOOP = asyncio.get_running_loop()
     yield
     tasks = list(_HARNESS_TASKS)

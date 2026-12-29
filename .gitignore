@@ -7,6 +7,11 @@ __pycache__/
 dist/
 build/
 .eggs/
+# The prebuilt React bundle is committed on this branch so deployments that
+# only pull the branch (no Node build step) still serve the full Web UI.
+# `dist/` above ignores build outputs; re-include the tracked frontend bundle.
+!web/frontend/dist/
+!web/frontend/dist/**
 
 # Environment
 .env
