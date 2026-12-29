@@ -2,6 +2,33 @@
 
 All notable changes to Easel are documented in this file.
 
+## [0.4.0] - 2026-12-29
+
+### Added
+
+- Added DeepSeek Harness (dsh) as the default execution engine, driven through its
+  standard ACP stdio server (`dsh --profile acp`): per-conversation process pooling,
+  permission bridging, session resume via the ACP `session/resume` method and
+  engine-neutral skill injection. Credentials and models stay in dsh itself
+  (`dsh web` → Settings → Models) and hot-reload for Easel without restarts.
+- `bash setup.sh --dsh` / `./setup.ps1 -Dsh` install a pinned `@deepseek-ai/dsh`
+  (npmmirror falls back to the official registry) and initialize new installs to
+  the `deepseek` engine; `--api` keeps the chat-only mode.
+
+### Removed
+
+- Removed the OpenClaw engine entirely: gateway/session runtime, question bridge,
+  provider sync, tool-budget plugin, workspace sync, `easel gateway` command and
+  installer flags. Saved `runtime: openclaw` settings report a clear removal error;
+  native session history stays under `~/.openclaw-easel` untouched.
+
+### Upgrade Notes
+
+- Run the installer again (default now installs dsh; Node.js >= 24.22.3 or >= 26.13.1
+  is required for dsh) and configure the DeepSeek API key in `dsh web`.
+- Old OpenClaw conversations cannot be continued; start new conversations on the
+  DeepSeek Harness engine. Chat-only mode settings are unaffected.
+
 ## [0.3.0] - 2026-10-12
 
 ### Added
@@ -30,7 +57,7 @@ All notable changes to Easel are documented in this file.
 
 ### Upgrade Notes
 
-- Update to this version and rerun the appropriate setup script. For an existing OpenClaw workspace, `bash agents/sync.sh --docs-only` refreshes prompts without replacing private memory or user-provided skills.
+- Update to this version and rerun the appropriate setup script. For an existing OpenClaw workspace, the workspace sync script's `--docs-only` mode refreshed prompts without replacing private memory or user-provided skills.
 - Codex and OpenCode must be installed and authenticated separately before selection. Chat-only mode does not run tools or skills; generic ACP requires a local command configuration.
 - Platform maintenance, network restrictions, and anti-abuse checks can still prevent QR login; this release improves detection and error reporting rather than bypassing those restrictions.
 
@@ -58,7 +85,7 @@ All notable changes to Easel are documented in this file.
 - Fixed images breaking after pasting into WeChat: local images referenced by a preview are inlined as base64 data-URIs, so the bytes travel with the clipboard instead of requiring WeChat to fetch a local Easel URL.
 - Fixed `install_tool.py` crashing under non-UTF-8 locales on Windows, which left the install endpoint with an empty id allowlist and made the 环境安装 page reject every tool.
 - Fixed domestic-platform publishing to fall back to a direct connection (Chromium-level `--no-proxy-server`), so it works with a VPN enabled.
-- Fixed `scripts/gateway.ps1` missing its UTF-8 BOM — the only Chinese-containing `.ps1` without one, which PowerShell 5.1 decoded using the system ANSI code page.
+- Fixed the gateway launch script missing its UTF-8 BOM — the only Chinese-containing `.ps1` without one, which PowerShell 5.1 decoded using the system ANSI code page.
 
 ### Security
 
