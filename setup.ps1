@@ -2,12 +2,17 @@
 param(
     [switch]$SkipOpenClaw,
     [switch]$OpenClaw,
+    [switch]$Dsh,
     [switch]$NonInteractive,
     [switch]$Plain
 )
 
 $ErrorActionPreference = 'Stop'
 if ($SkipOpenClaw -and $OpenClaw) { throw '不能同时指定 -SkipOpenClaw 和 -OpenClaw。' }
+if ($Dsh -and ($SkipOpenClaw -or $OpenClaw)) { throw '不能同时指定 -Dsh 和 -SkipOpenClaw / -OpenClaw。' }
+# DeepSeek Harness 版本钉住：dsh 处于 developer preview（官方预告 breaking changes），EASEL_DSH_VERSION 可显式覆盖。
+$script:DshVersion = if ($env:EASEL_DSH_VERSION) { $env:EASEL_DSH_VERSION } else { '0.4.0-rc.1' }
+if ($Dsh) { $SkipOpenClaw = $true }
 $Root = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
 $Venv = Join-Path $Root '.venv'
 $Python = Join-Path $Venv 'Scripts\python.exe'
@@ -595,7 +600,10 @@ function Show-Summary([string]$FatalMessage = '') {
         $lines += [pscustomobject]@{ Text = '开始使用'; Color = 'Yellow'; Align = 'Center' }
         $lines += [pscustomobject]@{ Text = ''; Color = 'Cyan' }
         $lines += [pscustomobject]@{ Text = "安装报告：$script:InstallReportPath"; Color = 'DarkGray' }
-        if ([bool]$SkipOpenClaw) {
+        if ([bool]$Dsh) {
+            $lines += [pscustomobject]@{ Text = '下一步：运行 dsh web，在「设置 → 模型」保存 DeepSeek API Key'; Color = 'Cyan' }
+            $lines += [pscustomobject]@{ Text = '默认执行引擎：DeepSeek Harness；Key 或模型改动对 Easel 即时生效，无需重启。'; Color = 'DarkGray' }
+        } elseif ([bool]$SkipOpenClaw) {
             $lines += [pscustomobject]@{ Text = '下一步：启动 Web → 设置 → Agent 底座 → 选择已安装的 Codex / OpenCode'; Color = 'Cyan' }
             $lines += [pscustomobject]@{ Text = '以后需要 OpenClaw：重新运行 .\setup.ps1 -OpenClaw'; Color = 'DarkGray' }
         } else {
@@ -610,7 +618,7 @@ function Show-Summary([string]$FatalMessage = '') {
         }
         $lines += [pscustomobject]@{ Text = "启动 Web：$Venv\Scripts\easel.exe web"; Color = 'Cyan' }
         $lines += [pscustomobject]@{ Text = "检查环境：$Venv\Scripts\easel.exe doctor"; Color = 'Cyan' }
-        if (-not $SkipOpenClaw) { $lines += [pscustomobject]@{ Text = '默认执行引擎：OpenClaw；Web 设置可切换其它 ACP 引擎。'; Color = 'DarkGray' } }
+        if (-not $SkipOpenClaw) { $lines += [pscustomobject]@{ Text = '默认执行引擎：OpenClaw；Web 设置可切换 DeepSeek Harness 或其它 ACP 引擎。'; Color = 'DarkGray' } }
         Clear-Host
         Write-TuiFrame $lines
         Restore-TuiConsoleEncoding
@@ -1092,11 +1100,16 @@ if (-not $SkipOpenClaw -and -not $OpenClaw -and $script:TuiEnabled) {
     if ($installAnswer.Trim() -match '^(n|no|0)$') { $SkipOpenClaw = $true }
 }
 if ($script:TuiEnabled) { Write-TuiHeader '准备开始安装' '操作：安装过程中按 Ctrl+C 放弃；此页无需选择。' }
-if ($SkipOpenClaw) {
+if ($SkipOpenClaw -and -not $Dsh) {
     Set-TuiStepStatus '2/8' 'skipped' '检测 OpenClaw（因为选择跳过 OpenClaw，从而跳过本步）'
     Set-TuiStepStatus '7/8' 'skipped' '同步 skills 与配置（因为选择跳过 OpenClaw，从而跳过本步）'
     Set-TuiStepStatus '8/8' 'skipped' '启动并验证（因为选择跳过 OpenClaw，从而跳过本步）'
     Info '只安装 Easel 与 Web 依赖，不安装、配置或启动 OpenClaw；已有底座与凭证保留。'
+}
+if ($Dsh) {
+    Set-TuiStepStatus '7/8' 'skipped' '同步 skills 与配置（DeepSeek Harness 通过提示注入读取技能，无需 OpenClaw 同步）'
+    Set-TuiStepStatus '8/8' 'skipped' '启动并验证（因为选择 DeepSeek Harness 模式，跳过 OpenClaw 网关步骤）'
+    Info 'DeepSeek Harness 模式：安装 dsh（@deepseek-ai/dsh），不安装、配置或启动 OpenClaw；模型与 API Key 在 dsh 自身设置中配置。'
 }
 Step '1/8' '检查系统环境' 'Python · Node.js · Git · FFmpeg'
 Info '检查系统环境...'
@@ -1108,10 +1121,13 @@ Install-RequiredCommand 'ffmpeg' 'Gyan.FFmpeg' '请安装 FFmpeg 并加入 PATH�
 # 兼容 OpenClaw 2026.10.8 已发布的严格补丁下限，25.x 不兼容。
 $nodeParts = (& node -p 'process.versions.node').Split('.') | ForEach-Object { [int]$_ }
 $nodeOk = ($nodeParts[0] -eq 24 -and ($nodeParts[1] -gt 22 -or ($nodeParts[1] -eq 22 -and $nodeParts[2] -ge 1))) -or ($nodeParts[0] -eq 26 -and ($nodeParts[1] -gt 12 -or ($nodeParts[1] -eq 12 -and $nodeParts[2] -ge 1))) -or ($nodeParts[0] -ge 27)
-if ($SkipOpenClaw) {
+if ($Dsh) {
+    # dsh 0.4.0-rc.1 engines：^24.22.3 || >=26.13.1。
+    $nodeOk = ($nodeParts[0] -eq 24 -and ($nodeParts[1] -gt 22 -or ($nodeParts[1] -eq 22 -and $nodeParts[2] -ge 3))) -or ($nodeParts[0] -eq 26 -and ($nodeParts[1] -gt 13 -or ($nodeParts[1] -eq 13 -and $nodeParts[2] -ge 1))) -or ($nodeParts[0] -ge 27)
+} elseif ($SkipOpenClaw) {
     $nodeOk = ($nodeParts[0] -eq 20 -and $nodeParts[1] -ge 19) -or ($nodeParts[0] -eq 22 -and $nodeParts[1] -ge 12) -or ($nodeParts[0] -ge 23)
 }
-if (-not $nodeOk) { Fail '当前 Node.js 不满足安装依赖；仅安装 Web 需要 20.19+（20.x）或 22.12+，安装 openclaw@latest 需要 24.22.1+（24.x）或 26.12.1+。' }
+if (-not $nodeOk) { Fail '当前 Node.js 不满足安装依赖；仅安装 Web 需要 20.19+（20.x）或 22.12+，安装 openclaw@latest 需要 24.22.1+（24.x）或 26.12.1+，安装 DeepSeek Harness 需要 24.22.3+（24.x）或 26.13.1+。' }
 $NpmCommand = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
 if ([string]::IsNullOrWhiteSpace($NpmCommand)) { $NpmCommand = (Get-Command npm -CommandType Application -ErrorAction SilentlyContinue).Source }
 if ([string]::IsNullOrWhiteSpace($NpmCommand)) { $NpmCommand = 'npm.cmd' }
@@ -1143,6 +1159,26 @@ Info '安装 OpenClaw...'
         }
     }
 Assert-Command 'openclaw' '请确认 npm 全局 bin 已加入 PATH。'
+}
+if ($Dsh) {
+Step '2/8' '检测 DeepSeek Harness' 'dsh 已有安装将直接复用'
+    if (-not (Get-Command dsh -ErrorAction SilentlyContinue)) {
+        Info "安装 DeepSeek Harness (@deepseek-ai/dsh@$script:DshVersion)..."
+        # @deepseek-ai/dsh 尚未同步到 npmmirror（实测 ETARGET）：默认 registry 查不到该版本时
+        # 强制改用官方源安装，而不是把「包不存在」当成网络故障吞掉。
+        $script:DshRegistryArgs = @()
+        $null = & $NpmCommand @('view', "@deepseek-ai/dsh@$script:DshVersion", 'version', '--fetch-timeout=5000', '--fetch-retries=0') 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            Warn "当前 npm registry 未收录 @deepseek-ai/dsh@$script:DshVersion，改用官方源安装"
+            $script:DshRegistryArgs = @('--registry', 'https://registry.npmjs.org')
+        }
+        $dshInstall = Invoke-WithRecovery 'DeepSeek Harness 安装' {
+            Invoke-WithProgress 'dsh' $NpmCommand (@('install','-g',"@deepseek-ai/dsh@$script:DshVersion",'--loglevel','error','--no-fund','--no-audit') + $script:DshRegistryArgs)
+        }
+        if (-not $dshInstall) { Fail 'DeepSeek Harness 安装失败。' }
+    }
+    Assert-Command 'dsh' '请确认 npm 全局 bin 已加入 PATH。'
+    Info '安装完成后在 dsh 中配置模型：运行 dsh web，在「设置 → 模型」保存 DeepSeek API Key；Key 或模型改动对 Easel 即时生效，无需重启。'
 }
 Step '3/8' '安装 Easel 运行依赖' 'Web · 媒体 · 浏览器发布'
 Info '安装 Easel Python 依赖...'
@@ -1187,13 +1223,14 @@ if (-not (Test-Path $envPath)) { Copy-Item (Join-Path $Root '.env.example') $env
 $envValues = Read-EnvFile $envPath
 
 if ($SkipOpenClaw) {
+    $engineDefault = if ($Dsh) { 'deepseek' } else { 'api' }
     Step '6/8' '准备执行引擎设置' '进入 Web 后选择已安装的 Agent；不迁移原生凭证'
     if ($script:TuiEnabled) {
-        $engineSetup = Invoke-NativeCapture $Python @('-m','easel.installation',$Root,'api')
+        $engineSetup = Invoke-NativeCapture $Python @('-m','easel.installation',$Root,$engineDefault)
         [void](Write-NativeOutput $engineSetup.Output)
         if (-not $engineSetup.Ok) { Fail '执行引擎设置初始化失败；已有配置未覆盖，请检查文件后重试。' }
     } else {
-        & $Python -m easel.installation $Root api
+        & $Python -m easel.installation $Root $engineDefault
         if ($LASTEXITCODE -ne 0) { Fail '执行引擎设置初始化失败；已有配置未覆盖，请检查文件后重试。' }
     }
 } else {

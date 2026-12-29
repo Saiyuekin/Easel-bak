@@ -22,10 +22,13 @@ CHAT_MODE=http
 SKIP_OPENCLAW=false
 INSTALL_CHOICE=false
 OPENCLAW_BIN="openclaw"
+# DeepSeek Harness 版本钉住：dsh 处于 developer preview（官方预告会有 breaking changes），
+# 安装器默认安装已验证版本，EASEL_DSH_VERSION 可显式覆盖。
+DSH_VERSION="${EASEL_DSH_VERSION:-0.4.0-rc.1}"
 oc() { "$OPENCLAW_BIN" --profile "$PROFILE" "$@"; }
 for argument in "$@"; do
     case "$argument" in
-        --api|--skip-openclaw|--openclaw)
+        --api|--skip-openclaw|--openclaw|--dsh)
             if [ "$INSTALL_CHOICE" = true ]; then
                 echo "执行引擎安装选项不能重复或同时指定。" >&2
                 exit 1
@@ -34,11 +37,12 @@ for argument in "$@"; do
             case "$argument" in
                 --api) CHAT_MODE=api ;;
                 --skip-openclaw) CHAT_MODE=api; SKIP_OPENCLAW=true ;;
+                --dsh) CHAT_MODE=dsh; SKIP_OPENCLAW=true ;;
             esac
             ;;
         --check) export EASEL_SETUP_MODE=check ;;
         --strict) export EASEL_SETUP_STRICT=1 ;;
-        *) echo "用法：bash setup.sh [--openclaw | --skip-openclaw | --api] [--check] [--strict]" >&2; exit 1 ;;
+        *) echo "用法：bash setup.sh [--openclaw | --dsh | --skip-openclaw | --api] [--check] [--strict]" >&2; exit 1 ;;
     esac
 done
 
@@ -395,13 +399,16 @@ echo -e "${CYAN}│${NC}  ${MAGENTA}Easel${NC} · 社媒内容工作台安装向
 echo -e "${CYAN}│${NC}  ${DIM}多 Agent 执行引擎 · Linux / macOS${NC}               ${CYAN}│${NC}"
 echo -e "${CYAN}╰────────────────────────────────────────────────────╯${NC}"
 if [ "$INSTALL_CHOICE" = false ] && [ "$SETUP_MODE" != check ] && [ -t 0 ]; then
-    info "默认安装或复用 OpenClaw；也可以跳过，进入 Web 后选择已安装的 Codex / OpenCode。"
+    info "默认安装或复用 OpenClaw；也可以跳过，或用 --dsh 安装 DeepSeek Harness。"
     INSTALL_ANSWER="$(ask '是否安装或复用 OpenClaw？[Y/n]')"
     case "$INSTALL_ANSWER" in
         n|N|no|NO|0) CHAT_MODE=api; SKIP_OPENCLAW=true ;;
     esac
 fi
-if [ "$SKIP_OPENCLAW" = true ]; then
+if [ "$CHAT_MODE" = "dsh" ]; then
+    echo -e "\n${DIM}  DeepSeek Harness 模式：安装 dsh（@deepseek-ai/dsh），不安装或启动 OpenClaw。${NC}"
+    echo -e "${DIM}  模型与 API Key 在 dsh 自身设置中配置，改动对 Easel 即时生效。${NC}\n"
+elif [ "$SKIP_OPENCLAW" = true ]; then
     echo -e "\n${DIM}  只安装 Easel 与 Web 依赖，不安装、配置或启动 OpenClaw。${NC}"
     echo -e "${DIM}  已保存的底座不变；新用户进入 Web 后选择已有 Agent，或配置仅聊天模式。${NC}\n"
 elif [ "$CHAT_MODE" = "api" ]; then
@@ -423,6 +430,13 @@ node_version_ok() {  # $1=major $2=minor $3=patch
         { [ "$1" -eq 20 ] && [ "$2" -ge 19 ]; } \
             || { [ "$1" -eq 22 ] && [ "$2" -ge 12 ]; } \
             || [ "$1" -ge 23 ]
+        return
+    fi
+    if [ "$CHAT_MODE" = dsh ]; then
+        # dsh 0.4.0-rc.1 engines：^24.22.3 || >=26.13.1（比 OpenClaw 的 24.22.1 高两个补丁）。
+        { [ "$1" -eq 24 ] && { [ "$2" -gt 22 ] || { [ "$2" -eq 22 ] && [ "${3:-0}" -ge 3 ]; }; }; } \
+            || { [ "$1" -eq 26 ] && { [ "$2" -gt 13 ] || { [ "$2" -eq 13 ] && [ "${3:-0}" -ge 1 ]; }; }; } \
+            || [ "$1" -ge 27 ]
         return
     fi
     { [ "$1" -eq 24 ] && { [ "$2" -gt 22 ] || { [ "$2" -eq 22 ] && [ "${3:-0}" -ge 1 ]; }; }; } \
@@ -602,8 +616,8 @@ else
 fi
 NPM_REGISTRY_ARGS=(--registry "$NPM_REGISTRY")
 
-# ---- 3. 检测/安装 OpenClaw（复用用户已有安装，不覆盖全局配置） ----
-if [ "$CHAT_MODE" != "api" ]; then
+# ---- 3. 检测/安装执行引擎 CLI（复用用户已有安装，不覆盖全局配置） ----
+if [ "$CHAT_MODE" = "http" ]; then
 step "3/8" "检测 OpenClaw" "已有安装将直接复用"
 info "检查 OpenClaw..."
 if command -v openclaw >/dev/null 2>&1; then
@@ -662,6 +676,40 @@ else
     fi
     ok "Profile 初始化完成 → ~/.openclaw-${PROFILE}/"
 fi
+
+elif [ "$CHAT_MODE" = "dsh" ]; then
+step "3/8" "检测 DeepSeek Harness" "dsh 已有安装将直接复用"
+info "检查 dsh..."
+if command -v dsh >/dev/null 2>&1; then
+    ok "检测到 dsh：$(dsh --version 2>&1 | head -1)"
+else
+    info "安装 DeepSeek Harness (@deepseek-ai/dsh@${DSH_VERSION})..."
+    # 注意：@deepseek-ai/dsh 尚未同步到 npmmirror（实测 ETARGET）。所选 registry 查不到
+    # 该版本时强制改用官方源安装，而不是把「包不存在」当成网络故障吞掉。
+    DSH_REGISTRY="$NPM_REGISTRY"
+    if ! npm view "@deepseek-ai/dsh@${DSH_VERSION}" version \
+        --registry "$NPM_REGISTRY" --fetch-timeout=5000 --fetch-retries=0 \
+        --fetch-retry-mintimeout=0 >/dev/null 2>&1; then
+        warn "所选 npm registry 未收录 @deepseek-ai/dsh@${DSH_VERSION}，改用官方源安装"
+        DSH_REGISTRY="https://registry.npmjs.org"
+    fi
+    run_step 'dsh 全局安装' \
+        npm install -g "@deepseek-ai/dsh@${DSH_VERSION}" --loglevel warn --registry "$DSH_REGISTRY"
+    # npm 全局 bin 未必在当前 shell PATH（同 OpenClaw 的 macOS Homebrew 情形），补齐后再检测。
+    if ! command -v dsh >/dev/null 2>&1; then
+        NPM_GLOBAL_BIN="$(npm prefix -g 2>/dev/null)/bin"
+        if [ -x "$NPM_GLOBAL_BIN/dsh" ]; then
+            export PATH="$NPM_GLOBAL_BIN:$PATH"
+        fi
+    fi
+    command -v dsh >/dev/null 2>&1 || {
+        echo "dsh 安装后仍未在 PATH 中找到。请把 npm 全局 bin 目录（$(npm prefix -g 2>/dev/null)/bin）加入 PATH 后重新运行 setup.sh（幂等，会跳过已装部分）。" >&2
+        exit 1
+    }
+    ok "dsh 已安装：$(dsh --version 2>&1 | head -1)"
+fi
+info "安装完成后在 dsh 中配置模型：运行 dsh web，在「设置 → 模型」保存 DeepSeek API Key；"
+info "Key 或模型改动对 Easel 下一轮对话即时生效，无需重启。"
 
 else
     ok "跳过 OpenClaw 安装和 profile 初始化；Web 工作台照常安装"
@@ -739,8 +787,10 @@ else
     ok "已创建 .env；模型与执行引擎可以稍后在 Web 设置"
 fi
 
-# 安装模式由命令参数决定：默认 OpenClaw，只有 --api 选择直连。
-if [ "$SKIP_OPENCLAW" != true ]; then
+# 安装模式由命令参数决定：默认 OpenClaw，--dsh 选择 DeepSeek Harness，--api 选择直连。
+if [ "$CHAT_MODE" = "dsh" ]; then
+    run_step '执行引擎初始设置' python3 -m easel.installation "$PROJECT_ROOT" deepseek
+elif [ "$SKIP_OPENCLAW" != true ]; then
 if [ "$SETUP_MODE" = check ]; then
     emit_action env_set EASEL_CHAT_TRANSPORT "$CHAT_MODE"
 else
@@ -757,9 +807,11 @@ else
     run_step '执行引擎初始设置' python3 -m easel.installation "$PROJECT_ROOT" api
 fi
 
-if [ "$CHAT_MODE" = "api" ]; then
+if [ "$CHAT_MODE" != "http" ]; then
     MODEL_CONFIGURED=false
-    if [ "$SKIP_OPENCLAW" = true ]; then
+    if [ "$CHAT_MODE" = "dsh" ]; then
+        ok "执行引擎已设为 DeepSeek Harness；在 dsh（dsh web → 设置 → 模型）中保存 DeepSeek API Key 后即可对话"
+    elif [ "$SKIP_OPENCLAW" = true ]; then
         ok "执行引擎可稍后配置；已有的 Codex / OpenCode 由 Web 自动检测，不要求额外填写 OpenClaw API Key"
     else
         ok "已启用仅聊天模式；请在 Web 设置填写模型 API 配置"
@@ -1247,8 +1299,11 @@ elif [ "${MODEL_CONFIGURED:-false}" = false ]; then
     fi
     echo -e "    2. 打开 ${CYAN}http://localhost:7860${NC}"
     echo -e "    3. 左下角${CYAN}设置${NC} → ${CYAN}模型配置${NC} → 填 API Key → 保存"
-    if [ "$CHAT_MODE" != api ]; then
+    if [ "$CHAT_MODE" = http ]; then
         echo -e "  ${DIM}保存后 Easel 会自动写好 OpenClaw 配置并重启网关，不用再跑 setup.sh。${NC}"
+    fi
+    if [ "$CHAT_MODE" = dsh ]; then
+        echo -e "  ${DIM}DeepSeek Harness 模式：请运行 dsh web，在「设置 → 模型」保存 DeepSeek API Key。${NC}"
     fi
     echo -e "  ${DIM}也可以直接编辑 .env 填 key，然后运行 easel doctor 复检。${NC}"
 fi
@@ -1261,10 +1316,12 @@ echo "    easel web                    # 启动 Web 工作台"
 echo "    easel chat                   # 终端对话"
 echo "    easel doctor                 # 检查环境"
 echo "    easel ping                   # 当前模式连通性"
-if [ "$CHAT_MODE" != "api" ]; then
+if [ "$CHAT_MODE" = "http" ]; then
     echo -e "\n  ${DIM}Easel profile：~/.openclaw-${PROFILE}/${NC}"
 fi
 echo -e "  ${DIM}项目目录：$PROJECT_ROOT${NC}\n"
-if [ "$CHAT_MODE" != "api" ]; then
-    echo -e "  ${DIM}默认执行引擎：OpenClaw；Web 设置可切换到已安装的 Codex、OpenCode 或其它 ACP 引擎。${NC}"
+if [ "$CHAT_MODE" = "dsh" ]; then
+    echo -e "  ${DIM}默认执行引擎：DeepSeek Harness；认证与模型在 dsh 自身设置中配置（dsh web → 设置 → 模型）。${NC}"
+elif [ "$CHAT_MODE" != "api" ]; then
+    echo -e "  ${DIM}默认执行引擎：OpenClaw；Web 设置可切换到已安装的 DeepSeek Harness、Codex、OpenCode 或其它 ACP 引擎。${NC}"
 fi
