@@ -3,6 +3,8 @@ import asyncio
 import json
 import sys
 import time
+
+MODEL_OVERRIDE = __import__("os").environ.get("SMOKE_MODEL", "")
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -28,7 +30,7 @@ async def main() -> None:
 
     request = RunRequest("只回复两个字：你好", Path.cwd(),
                          {**__import__("os").environ, "EASEL_AGENT_RUNTIME": "deepseek"},
-                         "", "", "read-only", 120)
+                         "", MODEL_OVERRIDE, "read-only", 120)
     adapter = DeepSeekAdapter()
     try:
         await adapter.run(request, emit, ask, bound.append)
