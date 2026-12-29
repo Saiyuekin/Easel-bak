@@ -1,4 +1,4 @@
-"""Installer version boundaries, including OpenClaw's stricter 2026.10.8 patch floor."""
+"""Installer Node floors: dsh engines vs the chat-only web floor."""
 import os
 import shutil
 import subprocess
@@ -34,9 +34,13 @@ def test_web_only_install_keeps_its_own_node_floor(version, expected):
     assert (result.returncode == 0) is expected
 
 
-@pytest.mark.parametrize('version,patched,expected', [('24.21.0', False, True), ('24.21.0', True, False),
-    ('24.22.0', True, False), ('24.22.1', True, True), ('26.12.0', True, False), ('26.12.1', True, True)])
-def test_doctor_keeps_older_release_compatibility_and_checks_stricter_patch(monkeypatch, version, patched, expected):
+@pytest.mark.parametrize('version,dsh_ok,api_ok', [
+    ('24.22.1', False, True), ('24.22.3', True, True), ('26.13.1', True, True),
+    ('27.0.0', True, True), ('20.19.0', False, True), ('20.18.0', False, False),
+    ('22.12.0', False, True), ('22.11.0', False, False),
+])
+def test_doctor_node_floor_follows_the_selected_engine(monkeypatch, version, dsh_ok, api_ok):
     from easel.commands import doctor
     monkeypatch.setattr(doctor.subprocess, 'run', lambda *a, **k: SimpleNamespace(returncode=0, stdout='v'+version))
-    assert doctor._node_version_ok(True, patched) is expected
+    assert doctor._node_version_ok('deepseek') is dsh_ok
+    assert doctor._node_version_ok('api') is api_ok

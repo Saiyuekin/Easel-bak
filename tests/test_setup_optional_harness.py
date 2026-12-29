@@ -57,7 +57,7 @@ def test_skip_run_installs_web_without_overwriting_native_selection(tmp_path, ru
     environment.pop("EASEL_AGENT_RUNTIME", None)
     environment.pop("EASEL_SETUP_MODE", None)
     environment.pop("EASEL_SETUP_STRICT", None)
-    process = subprocess.run(["bash", str(tmp_path / "setup.sh"), "--skip-openclaw"],
+    process = subprocess.run(["bash", str(tmp_path / "setup.sh"), "--api"],
                              env=environment, cwd=tmp_path, capture_output=True, text=True, timeout=20)
     assert process.returncode == 0, process.stderr
     assert "openclaw" not in calls.read_text().splitlines()
@@ -72,7 +72,7 @@ def test_skip_run_installs_web_without_overwriting_native_selection(tmp_path, ru
 
 @pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"), reason="POSIX installer")
 def test_conflicting_install_choices_stop_before_any_installation():
-    process = subprocess.run(["bash", str(ROOT / "setup.sh"), "--skip-openclaw", "--openclaw"],
+    process = subprocess.run(["bash", str(ROOT / "setup.sh"), "--api", "--dsh"],
                              capture_output=True, text=True, timeout=10)
     assert process.returncode == 1
     assert "不能重复或同时指定" in process.stderr
@@ -104,7 +104,7 @@ def test_interactive_installation_choice(answer, expected):
 
 
 @pytest.mark.parametrize("existing", [False, True])
-def test_windows_skip_executes_real_branch_without_calling_openclaw(tmp_path, existing):
+def test_windows_skip_executes_real_branch_without_calling_dsh(tmp_path, existing):
     executable = shutil.which("powershell") or shutil.which("pwsh")
     if executable is None:
         pytest.skip("Requires PowerShell; exercised in Windows CI")
@@ -116,7 +116,7 @@ def test_windows_skip_executes_real_branch_without_calling_openclaw(tmp_path, ex
     if existing:
         store.write_json(config_path, {"runtime": "codex", "models": {"codex": "native-model"}})
     source = (ROOT / "setup.ps1").read_text(encoding="utf-8-sig")
-    install_start = source.index("if (-not $SkipOpenClaw) {\nStep '2/8'")
+    install_start = source.index("if ($Dsh) {\nStep '2/8'")
     install_end = source.index("Step '3/8'", install_start)
     profile_start = source.index("$envPath = Join-Path $Root '.env'")
     profile_end = source.index("\nShow-Summary", profile_start)

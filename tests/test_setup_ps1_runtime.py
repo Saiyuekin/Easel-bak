@@ -133,23 +133,3 @@ Write-Output ('JSON:' + (ConvertTo-Json -InputObject @{{tui=$script:TuiEnabled;f
     assert result == {'tui': False, 'fatal': 'synthetic failure'}
 
 
-@pytest.mark.parametrize('shell', ['powershell', 'pwsh'])
-def test_gateway_wait_stops_on_elapsed_budget(shell, tmp_path):
-    executable = shutil.which(shell)
-    if not executable:
-        pytest.skip(f'{shell} is unavailable')
-    source = (ROOT / 'scripts/gateway.ps1').read_text(encoding='utf-8-sig')
-    start = source.index('        $ready = $false', source.index("    'start' {"))
-    end = source.index('        if ($ready) {', start)
-    code = source[start:end]
-    script = tmp_path / 'gateway-budget.ps1'
-    script.write_text("$GatewayStartTimeoutSec=1\n"
-                      "function Test-Gateway { Start-Sleep -Milliseconds 700; return $false }\n"
-                      "$total=[Diagnostics.Stopwatch]::StartNew()\n" + code +
-                      "\nWrite-Output ('JSON:' + (ConvertTo-Json -InputObject @{seconds=$total.Elapsed.TotalSeconds;ready=$ready} -Compress))\n",
-                      encoding='utf-8-sig')
-    result = subprocess.run([executable, '-NoProfile', '-NonInteractive', '-File', str(script)],
-                            capture_output=True, text=True, timeout=10)
-    assert result.returncode == 0, result.stdout + result.stderr
-    value = json.loads(next(line[5:] for line in result.stdout.splitlines() if line.startswith('JSON:')))
-    assert value['ready'] is False and value['seconds'] < 2

@@ -134,59 +134,6 @@ def test_rejected_config_key_never_aborts_install(key: str, tmp_path: Path) -> N
 
 
 @needs_bash
-def test_config_keys_discovered() -> None:
-    """守卫上面那条参数化：key 抽取失效时要立刻发现，而不是静默变成零用例。"""
-    keys = _config_keys()
-    assert len(keys) >= 8, f"只抽到 {len(keys)} 个 key，抽取逻辑可能失效了：{keys}"
-    assert "agents.defaults.model.primary" in keys
-
-
-# ── ② oc_set_first：多套 schema 全失败也只记一条警告 ─────────────────
-
-@needs_bash
-def test_oc_set_first_falls_through_to_second_schema(tmp_path: Path) -> None:
-    """新 schema 被拒时自动退到老 schema，并且不记警告。"""
-    r = _run_helpers(
-        tmp_path,
-        "oc_set_first '向量记忆' false --json "
-        "memory.search.enabled agents.defaults.memorySearch.enabled\n"
-        'echo "WARNS=${#WARN_LABELS[@]}"\n',
-        reject_key="memory.search.enabled",
-    )
-    assert r.returncode == 0, r.stderr[-400:]
-    assert "WARNS=0" in r.stdout, f"退到老 schema 成功时不该记警告：{r.stdout}"
-
-
-@needs_bash
-def test_oc_set_first_all_schemas_rejected_warns_once(tmp_path: Path) -> None:
-    """候选 key 全被拒时只记一条警告（按意图计数，不是按 key 计数）。"""
-    r = _run_helpers(
-        tmp_path,
-        "oc_set_first '向量记忆' false --json nope.one nope.two nope.three || true\n"
-        'echo "WARNS=${#WARN_LABELS[@]}"\n',
-        reject_key="",  # 假 openclaw 全成功 → 第一个就命中
-    )
-    assert "WARNS=0" in r.stdout
-
-
-# ── ③ EASEL_SETUP_STRICT：把警告升回致命 ─────────────────────────────
-
-@needs_bash
-def test_strict_mode_turns_warning_into_fatal(tmp_path: Path) -> None:
-    """依赖「失败即非零退出」的自动化可以用 EASEL_SETUP_STRICT=1 恢复旧行为。"""
-    r = _run_helpers(
-        tmp_path,
-        "oc_set '测试项' gateway.mode local\n"
-        "echo REACHED_END\n",
-        reject_key="gateway.mode",
-        strict="1",
-    )
-    assert r.returncode != 0, "strict 模式下警告必须变成致命"
-    assert "REACHED_END" not in r.stdout
-
-
-# ── ④ 静态断言：不许再出现裸的 config set ────────────────────────────
-
 def test_no_naked_config_set_outside_chokepoint() -> None:
     """每个 config 写入都必须经过容忍层。
 

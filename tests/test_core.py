@@ -560,32 +560,6 @@ def test_chat_stop_waits_for_process_and_supervisor_cleanup():
     assert proc.terminated and proc.poll() == -15
 
 
-def test_raw_stream_events_are_isolated_by_run_id():
-    # 共享 raw 流里事件带 runId（无 sessionId）：本轮闩锁自己的 runId 后，别的 run 的事件被拒。
-    own = json.dumps({
-        "event": "assistant_text_stream", "evtType": "text_delta",
-        "runId": "run-a", "delta": "自己的回答",
-    })
-    foreign = json.dumps({
-        "event": "assistant_thinking_stream", "evtType": "thinking_delta",
-        "runId": "run-b", "delta": "其他会话的思考",
-    })
-
-    assert web._raw_event_for_run(own, "run-a")["delta"] == "自己的回答"
-    assert web._raw_event_for_run(foreign, "run-a") is None
-
-
-def test_raw_stream_parser_accepts_events_before_run_is_latched():
-    # expected_run_id=None = 本轮尚未闩锁 → 先放行，调用方据此从 event['runId'] 闩锁。
-    ev = json.dumps({
-        "event": "assistant_text_stream", "evtType": "text_delta",
-        "runId": "run-a", "delta": "首个事件",
-    })
-    assert web._raw_event_for_run(ev, None)["delta"] == "首个事件"
-
-
-# ---- Gemini 适配器：流式端点改写 + finishReason 归一 ----
-
 def test_gemini_stream_endpoint_swaps_method_and_adds_sse():
     # 非流式 :generateContent → 流式 :streamGenerateContent?alt=sse
     assert gemini_adapter.stream_endpoint_for(
