@@ -616,7 +616,7 @@ else
 fi
 NPM_REGISTRY_ARGS=(--registry "$NPM_REGISTRY")
 
-# ---- 3. 检测/安装执行引擎 CLI（复用用户已有安装，不覆盖全局配置） ----
+# ---- 3. 检测/安装 OpenClaw（复用用户已有安装，不覆盖全局配置；--dsh 时改为安装 DeepSeek Harness） ----
 if [ "$CHAT_MODE" = "http" ]; then
 step "3/8" "检测 OpenClaw" "已有安装将直接复用"
 info "检查 OpenClaw..."
