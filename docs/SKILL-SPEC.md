@@ -98,9 +98,8 @@ easel skill check-compliance -i "内容" -p 画像名
 
 ## SKILL 同步
 
-`agents/workspace/` 是各执行引擎共用的工作区说明。OpenClaw 用 `agents/sync.sh`
-把工作区说明、`skills/builtin/` 与 `skills/shared/` 同步到其实际运行的隔离工作区；
-原生 stdio 引擎按现有协议注入同一份说明，直接读取项目技能目录，不使用脚本副本。
+`agents/workspace/` 是各执行引擎共用的工作区说明，通过提示注入读取；
+技能直接读取项目的 `skills/builtin/` 与 `skills/shared/`，不使用脚本副本。
 
 ## Profile 注入
 
