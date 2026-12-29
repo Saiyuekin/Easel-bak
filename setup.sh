@@ -309,11 +309,11 @@ else
             BREW_NODE24_PREFIX="$(brew --prefix node@24)"
             export PATH="$BREW_NODE24_PREFIX/bin:$PATH"
         else
-            echo "macOS 未找到 Homebrew。请先安装 Node.js 24.22.1+（Homebrew: brew install node@24），再重新运行 setup.sh。" >&2
+            echo "macOS 未找到 Homebrew。请先安装 Node.js 24.22.3+（Homebrew: brew install node@24），再重新运行 setup.sh。" >&2
             exit 1
         fi
     else
-        NODE_TARGET="v24.22.1"
+        NODE_TARGET="v24.22.3"
         NODE_DIR="node-${NODE_TARGET}-linux-x64"
         # 已有 nvm 就装进用户目录：不需要 root，也不覆盖系统 node。
         if [ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]; then
@@ -338,7 +338,7 @@ else
                 warn "从 $base 下载 Node 失败，尝试下一个源"
             done
             if [ "$NODE_OK_DL" != true ]; then
-                echo "Node.js ${NODE_TARGET} 下载失败。请手动安装 Node 24.22.1+ 后重新运行，或用" >&2
+                echo "Node.js ${NODE_TARGET} 下载失败。请手动安装 Node 24.22.3+ 后重新运行，或用" >&2
                 echo "  EASEL_NODE_MIRROR=<镜像地址> bash setup.sh   指定可用镜像。" >&2
                 exit 1
             fi
@@ -349,7 +349,7 @@ else
                 if command -v sudo >/dev/null 2>&1; then
                     NODE_SUDO="sudo"
                 else
-                    echo "需要 root 才能写入 /usr/local，且未找到 sudo。请手动安装 Node 24.22.1+ 后重试。" >&2
+                    echo "需要 root 才能写入 /usr/local，且未找到 sudo。请手动安装 Node 24.22.3+ 后重试。" >&2
                     exit 1
                 fi
             fi

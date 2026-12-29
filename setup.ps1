@@ -887,8 +887,8 @@ if ($Dsh) {
 Step '1/8' '检查系统环境' 'Python · Node.js · Git · FFmpeg'
 Info '检查系统环境...'
 Install-RequiredCommand 'git' 'Git.Git' '请安装 Git for Windows 并加入 PATH。'
-Install-RequiredCommand 'node' 'OpenJS.NodeJS.LTS' '请安装 Node.js 24.22.1+ 并加入 PATH。'
-Install-RequiredCommand 'npm' 'OpenJS.NodeJS.LTS' '请安装 Node.js 24.22.1+ 并加入 PATH。'
+Install-RequiredCommand 'node' 'OpenJS.NodeJS.LTS' '请安装 Node.js 24.22.3+ 并加入 PATH。'
+Install-RequiredCommand 'npm' 'OpenJS.NodeJS.LTS' '请安装 Node.js 24.22.3+ 并加入 PATH。'
 if (-not (Get-Command python -ErrorAction SilentlyContinue) -and -not (Get-Command py -ErrorAction SilentlyContinue)) { Install-RequiredCommand 'python' 'Python.Python.3.12' '请安装 Python 3.10+ 并勾选 Add Python to PATH。' }
 Install-RequiredCommand 'ffmpeg' 'Gyan.FFmpeg' '请安装 FFmpeg 并加入 PATH。'
 # dsh 0.4.0-rc.1 engines：^24.22.3 || >=26.13.1；仅聊天模式沿用 Web 下限。
