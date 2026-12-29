@@ -66,7 +66,7 @@ export default function App() {
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [gatewayStatus, setGatewayStatus] = useState('connecting');
   const [apiDirect, setApiDirect] = useState(false);
-  const [agentRuntime, setAgentRuntime] = useState('openclaw');
+  const [agentRuntime, setAgentRuntime] = useState('api');
   const [showRecommend, setShowRecommend] = useState(false);
   const [showWizard, setShowWizard] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -105,7 +105,7 @@ export default function App() {
   // 挂载时决定进哪个会话。规则：
   //  - 同一标签刷新（sessionStorage 记着本标签的会话）→ 直接续上（同标签不算冲突）。
   //  - 新开标签/窗口 → 若「上次活跃会话」正被另一个存活标签占用（跨标签 BroadcastChannel 探测），
-  //    则开一个新会话，避免两个窗口撞同一会话 → openclaw 并发 takeover 崩溃（后端还有 flock 兜底）。
+  //    则开一个新会话，避免两个窗口撞同一会话导致历史并发写（后端还有 flock 兜底）。
   //  - 否则续上上次会话（保留「关页重开续接」的体验）。
   const TAB_SESSION_KEY = 'easel_tab_session';
   useEffect(() => {
@@ -210,7 +210,7 @@ export default function App() {
         }
         setGatewayStatus(data.gateway ? 'connected' : 'disconnected');
         setApiDirect(data.transport === 'api');
-        setAgentRuntime(data.runtime || 'openclaw');
+        setAgentRuntime(data.runtime || 'api');
         const unconfigured = !!boot && boot.modelConfigured === false;
         if (unconfigured) {
           // 直接打开设置面板（它默认就停在「模型配置 · 对话」页）
@@ -400,7 +400,7 @@ export default function App() {
     const owner = { content: '', thinking: '', steps: [] as string[], questions: [] as ChatQuestion[], turnId };
     streamAcc.current[sessionId] = owner;
     setStreams((prev) => ({ ...prev, [sessionId]: { content: '', thinking: '', activity: '', questions: [] } }));
-    // 打字机队列：流式事件按批到达（OpenClaw 攒批），前端按字符节奏显示，体验逐字浮现。
+    // 打字机队列：流式事件按批到达（engine 攒批），前端按字符节奏显示，体验逐字浮现。
     typingBuf.current[sessionId] = '';
     startTypingPump(sessionId);
     streamCtl.current[sessionId] = streamChat(
@@ -412,7 +412,7 @@ export default function App() {
         ensureTypingPump(sessionId);
       },
       (sessionKey) => {
-        // done 不能立即 flush——token 和 done 几乎同时到达（OpenClaw 攒批），
+        // done 不能立即 flush——token 和 done 几乎同时到达，
         // 立即 flush 会把整包瞬间冲出，打字机白做。等队列吐完再落盘。
         finalizeStream(sessionId, owner, sessionKey);
       },
@@ -827,7 +827,7 @@ export default function App() {
     try { sessionStorage.removeItem(`easel_pending_turn:${id}`); } catch { /* ignore */ }
 
     if (target?.sessionKey) {
-      // Do not delete OpenClaw's session record while its agent is still
+      // Do not delete the session record while its agent turn is still
       // writing to it; the stop endpoint waits for backend cleanup first.
       void stopped.then(() => deleteRemoteSession(target.sessionKey as string)).catch(() => {});
     }

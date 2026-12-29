@@ -1037,7 +1037,7 @@ export function saveModelConfig(channel: string, rows: ModelSaveRow[]): Promise<
 export interface ModelChannelRows { rows: ModelRow[] }
 
 export interface ModelChannelsResponse {
-  transport?: 'api' | 'openclaw';
+  transport?: string;
   channels: {
     chat: ModelChannelRows;
     transcribe: ModelChannelRows;
@@ -1052,15 +1052,6 @@ export interface ModelChannelsResponse {
 export function fetchModelChannels(runtime?: string): Promise<ModelChannelsResponse> {
   return request(`/api/settings/models${runtime ? `?runtime=${encodeURIComponent(runtime)}` : ''}`);
 }
-
-export function saveChatTransport(transport: 'api' | 'openclaw'): Promise<ModelChannelsResponse> {
-  return request('/api/settings/chat/transport', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ transport }),
-  });
-}
-
-// ── 网络代理设置（EASEL_PROXY；更多设置页） ─────────────────────────
 
 export interface ProxySettings {
   proxy: string;                       // 生效中的代理地址，空串=未配置
@@ -1087,46 +1078,6 @@ export function runChannelSelftest(channel: string): Promise<{ channel: string; 
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ channel }),
-  });
-}
-
-export interface LocalAgentModel {
-  id: string;
-  name: string;
-  contextWindow?: number | null;
-}
-
-export interface LocalAgentInfo {
-  id: string;
-  label: string;
-  installed: boolean;
-  command: string;
-  path: string;
-  openclawProvider: string | null;
-  configProvider?: string | null;
-  supported: boolean;
-  /** Independent execution engine; supported/configured still refer to OpenClaw providers. */
-  nativeRuntime?: string | null;
-  configured: boolean;
-  usableWithoutKey: boolean;
-  loginHint: string;
-  models?: LocalAgentModel[];
-}
-
-export function fetchLocalAgents(): Promise<{
-  agents: LocalAgentInfo[];
-  installedCount: number;
-  usableWithoutKeyCount: number;
-  usableWithoutKey: string[];
-}> {
-  return request('/api/settings/local-agents');
-}
-
-export function enableLocalAgent(id: string, model = ''): Promise<{ ok: boolean; note: string; agent: LocalAgentInfo }> {
-  return request('/api/settings/local-agents/enable', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id, model }),
   });
 }
 
