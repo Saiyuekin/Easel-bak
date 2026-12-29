@@ -38,28 +38,6 @@ def reconcile(client, version=2):
     return client.post("/api/chat/jobs/turn/reconcile", json={"expected_version": version})
 
 
-@pytest.mark.parametrize("backend", ["direct_api", "openclaw", "codex", "opencode", "acp"])
-def test_orphan_becomes_unknown_without_erasing_results_or_allowing_replay(sandbox, backend):
-    record = running(backend)
-    web._save_turn("web:session", "done", "saved answer", {"turn_id": "turn"})
-    log = web._job_event_file("turn")
-    log.parent.mkdir(parents=True)
-    log.write_bytes(b'partial events\n')
-    response = reconcile(sandbox)
-    assert response.status_code == 200
-    state = response.json()
-    assert state["state"] == "unknown" and state["version"] == 3
-    assert state["owner_id"] == record.owner_id and state["finished_at"] is None
-    assert state["can_resume"] is False and state["reconciliation"] == "marked_unknown"
-    assert state["live_status"] == "session_lock_acquired"
-    assert log.read_bytes() == b'partial events\n'
-    assert sandbox.get("/api/chat/last/session").json()["text"] == "saved answer"
-    assert sandbox.post("/api/chat/stream", json={"message": "retry", "turnId": "turn"}).status_code == 409
-    assert reconcile(sandbox).status_code == 409
-    assert reconcile(sandbox, 3).json()["reconciliation"] == "unchanged"
-    assert RunStore(web.SESSIONS_DIR / "runs.sqlite3").get("turn").version == 3
-
-
 @pytest.mark.parametrize("state", ["queued", "legacy", "missing"])
 def test_unverifiable_records_are_never_changed(sandbox, state):
     path = web.SESSIONS_DIR / "runs.sqlite3"

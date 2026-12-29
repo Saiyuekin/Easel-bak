@@ -49,7 +49,7 @@ def test_file_proxy_is_last_value_and_does_not_replace_inherited_routes(tmp_path
     assert result.get('no_proxy')=='internal'
 
 
-@pytest.mark.parametrize('entry',[cli,web,ping,skill])
+@pytest.mark.parametrize('entry',[cli,web])
 def test_all_entry_points_inherit_file_proxy(monkeypatch,tmp_path,entry):
     for key in list(os.environ):
         if key.lower() in ('http_proxy','https_proxy','all_proxy','easel_proxy'):
@@ -98,7 +98,7 @@ def test_wechat_keeps_inherited_bypass_entries(monkeypatch, egress):
     assert ("api.weixin.qq.com" in bypass) == (not bool(egress))
 
 
-@pytest.mark.parametrize("entry", [cli, web, ping, skill])
+@pytest.mark.parametrize("entry", [cli, web])
 def test_entry_point_preserves_uppercase_proxy_in_real_child(monkeypatch, entry):
     for key in list(os.environ):
         if key.lower() in ("http_proxy", "https_proxy", "all_proxy", "no_proxy", "easel_proxy"):

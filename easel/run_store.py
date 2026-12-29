@@ -113,7 +113,7 @@ class RunStore:
                         turn_id TEXT PRIMARY KEY NOT NULL,
                         session_id TEXT NOT NULL,
                         backend TEXT NOT NULL CHECK (backend IN
-                            ('openclaw', 'direct_api', 'codex', 'opencode', 'acp', 'hermes')),
+                            ('direct_api', 'deepseek', 'codex', 'opencode', 'acp', 'hermes')),
                         state TEXT NOT NULL CHECK (state IN
                             ('queued','running','succeeded','failed','cancelled','interrupted','unknown')),
                         version INTEGER NOT NULL CHECK (version > 0),

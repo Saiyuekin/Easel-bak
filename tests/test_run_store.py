@@ -16,9 +16,9 @@ def store(tmp_path):
 
 
 def test_restart_preserves_each_turn_and_exact_session_identity(store):
-    first = store.create("turn/一", "session/a", "openclaw")
+    first = store.create("turn/一", "session/a", "deepseek")
     store.create("turn_一", "session_a", "direct_api")
-    store.create("next", "session/a", "openclaw")
+    store.create("next", "session/a", "deepseek")
     running = store.transition(first.turn_id, expected_version=1, state="running", owner_id="owner")
     done = store.transition(first.turn_id, expected_version=2, state="succeeded",
                             owner_id="owner", result_refs=["project/成品.md"])
@@ -35,7 +35,7 @@ def test_restart_preserves_each_turn_and_exact_session_identity(store):
 
 
 def test_duplicate_turn_cannot_overwrite_identity_or_progress(store):
-    queued = store.create("turn", "session", "openclaw")
+    queued = store.create("turn", "session", "deepseek")
     with pytest.raises(RunConflict):
         store.create("turn", "other", "direct_api")
     assert store.get("turn") == queued
@@ -70,7 +70,7 @@ def test_legacy_upgrade_preserves_rows_and_rolls_back_on_failure(tmp_path, monke
         """
         if legacy_version == 2:
             schema = schema.replace("('openclaw', 'direct_api')",
-                                    "('openclaw', 'direct_api', 'codex', 'opencode', 'acp')")
+                                    "('deepseek', 'direct_api', 'codex', 'opencode', 'acp')")
             schema = schema.replace("user_version=1", "user_version=2")
         db.executescript(schema)
         if legacy_version == 2:
@@ -104,7 +104,7 @@ def test_legacy_upgrade_preserves_rows_and_rolls_back_on_failure(tmp_path, monke
 
 
 def test_stale_revision_and_wrong_executor_cannot_finish(store):
-    store.create("turn", "session", "openclaw")
+    store.create("turn", "session", "deepseek")
     running = store.transition("turn", expected_version=1, state="running", owner_id="owner")
     for version, owner in [(1, "owner"), (2, "other"), (2, None)]:
         with pytest.raises(RunConflict):
@@ -114,7 +114,7 @@ def test_stale_revision_and_wrong_executor_cannot_finish(store):
 
 @pytest.mark.parametrize("state", ["succeeded", "failed", "cancelled", "interrupted", "unknown"])
 def test_terminal_records_never_automatically_restart(store, state):
-    store.create("turn", "session", "openclaw")
+    store.create("turn", "session", "deepseek")
     store.transition("turn", expected_version=1, state="running", owner_id="owner")
     final = store.transition("turn", expected_version=2, state=state, owner_id="owner")
     assert (final.finished_at is None) == (state == "unknown")
@@ -124,7 +124,7 @@ def test_terminal_records_never_automatically_restart(store, state):
 
 
 def test_reopening_does_not_declare_an_existing_executor_dead(store):
-    store.create("turn", "session", "openclaw")
+    store.create("turn", "session", "deepseek")
     running = store.transition("turn", expected_version=1, state="running", owner_id="other-process")
     assert RunStore(store.path).get("turn") == running
 
@@ -142,7 +142,7 @@ def test_queued_task_can_finish_without_claiming_an_executor(store, state):
     ("running", "owner", ("project/result.md",)), ("invented", None, ()),
 ])
 def test_invalid_transitions_are_atomic(store, state, owner, refs):
-    before = store.create("turn", "session", "openclaw")
+    before = store.create("turn", "session", "deepseek")
     with pytest.raises(InvalidTransition):
         store.transition("turn", expected_version=1, state=state, owner_id=owner, result_refs=refs)
     assert store.get("turn") == before
@@ -150,7 +150,7 @@ def test_invalid_transitions_are_atomic(store, state, owner, refs):
 
 @pytest.mark.parametrize("ref", ["/tmp/result", "../result", "a/../b", "C:/result", "a\\b", "a//b", "", "a\x00b"])
 def test_result_references_cannot_escape_outputs(store, ref):
-    store.create("turn", "session", "openclaw")
+    store.create("turn", "session", "deepseek")
     before = store.transition("turn", expected_version=1, state="running", owner_id="owner")
     with pytest.raises(ValueError):
         store.transition("turn", expected_version=2, state="succeeded", owner_id="owner", result_refs=[ref])
@@ -158,7 +158,7 @@ def test_result_references_cannot_escape_outputs(store, ref):
 
 
 def test_result_references_are_not_treated_as_files_to_open(store):
-    store.create("turn", "session", "openclaw")
+    store.create("turn", "session", "deepseek")
     store.transition("turn", expected_version=1, state="running", owner_id="owner")
     result = store.transition("turn", expected_version=2, state="succeeded", owner_id="owner",
                               result_refs=["not-created/result.md"])
@@ -168,7 +168,7 @@ def test_result_references_are_not_treated_as_files_to_open(store):
 
 def test_same_session_serializes_running_records_but_other_sessions_are_independent(store):
     for turn, session in [("one", "same"), ("two", "same"), ("other", "other")]:
-        store.create(turn, session, "openclaw")
+        store.create(turn, session, "deepseek")
     store.transition("one", expected_version=1, state="running", owner_id="owner-1")
     with pytest.raises(RunConflict):
         store.transition("two", expected_version=1, state="running", owner_id="owner-2")
@@ -218,7 +218,7 @@ def test_unversioned_database_with_only_a_view_is_not_adopted(tmp_path):
 
 
 def test_existing_instance_refuses_newer_schema(store):
-    store.create("turn", "session", "openclaw")
+    store.create("turn", "session", "deepseek")
     with sqlite3.connect(store.path) as db:
         db.execute(f"PRAGMA user_version={run_store.SCHEMA_VERSION + 1}")
     with pytest.raises(UnsupportedSchema):
@@ -230,7 +230,7 @@ def test_existing_instance_refuses_newer_schema(store):
 
 
 def test_commit_failure_rolls_back_and_is_reported(store, monkeypatch):
-    before = store.create("turn", "session", "openclaw")
+    before = store.create("turn", "session", "deepseek")
     original_connect = sqlite3.connect
 
     class FailingCommit(sqlite3.Connection):
@@ -245,7 +245,7 @@ def test_commit_failure_rolls_back_and_is_reported(store, monkeypatch):
 
 
 def test_database_contention_times_out_without_partial_update(store, monkeypatch):
-    before = store.create("turn", "session", "openclaw")
+    before = store.create("turn", "session", "deepseek")
     monkeypatch.setattr(run_store, "TIMEOUT_RUN_STORE", 0)
     writer = sqlite3.connect(store.path)
     try:
@@ -274,9 +274,9 @@ def _contending_writer(path, turn, owner, gate, pipe):
 
 @pytest.mark.parametrize("same_turn", [True, False])
 def test_competing_processes_cannot_both_claim_a_turn_or_session(store, same_turn):
-    store.create("one", "session", "openclaw")
+    store.create("one", "session", "deepseek")
     if not same_turn:
-        store.create("two", "session", "openclaw")
+        store.create("two", "session", "deepseek")
     ctx = multiprocessing.get_context("spawn")
     gate = ctx.Event()
     processes, pipes = [], []
@@ -333,7 +333,7 @@ def _crash_at_commit(path, phase, pipe):
 
 @pytest.mark.parametrize("phase,expected_state", [("before", "running"), ("after", "succeeded")])
 def test_process_death_at_commit_preserves_a_complete_revision(store, phase, expected_state):
-    store.create("turn", "session", "openclaw")
+    store.create("turn", "session", "deepseek")
     running = store.transition("turn", expected_version=1, state="running", owner_id="owner")
     ctx = multiprocessing.get_context("spawn")
     parent, child = ctx.Pipe()

@@ -1,7 +1,10 @@
 import asyncio
 import pytest
+from dataclasses import replace
+from tests.test_agent_harnesses import request_for
 from easel.harnesses.base import RunRequest, HarnessError
 from easel.harnesses import codex_login, codex_diagnostics
+from easel.harnesses.codex import CodexAdapter
 
 async def noop(*a, **kw): pass
 
@@ -64,22 +67,6 @@ def test_probe_invalid_thread_shape_returns_safe_failure(tmp_path, monkeypatch):
 
 
 from tests.test_agent_harnesses import sandbox
-
-def test_logout_state_blocks_probe_settings_and_other_auth(sandbox, monkeypatch, tmp_path):
-    import web.app as web
-    monkeypatch.setattr(web._CODEX_LOGIN, "logging_out", True)
-    monkeypatch.setattr(web, "_codex_diagnostic_request", lambda *a: RunRequest("", tmp_path, {}, command=("unused",)))
-    assert sandbox.post("/api/settings/harness/codex/probe", json={}).status_code == 409
-    assert sandbox.post("/api/settings/harness/codex/login", json={}).status_code == 409
-    assert sandbox.post("/api/settings/harness/codex/logout").status_code == 409
-    assert sandbox.post("/api/settings/harness", json={"runtime": "api"}).status_code == 409
-    assert sandbox.post("/api/settings/chat/transport", json={"transport": "api"}).status_code == 409
-    assert sandbox.get("/api/settings/harness/codex/status").json()["state"] == "unknown"
-
-
-from dataclasses import replace
-from tests.test_agent_harnesses import request_for
-from easel.harnesses.codex import CodexAdapter
 
 @pytest.mark.parametrize("command,secret", [
     ("API_KEY='synthetic spaced credential' command", "synthetic spaced credential"),

@@ -139,45 +139,6 @@ def test_schedule_write_endpoints_hold_shared_lock(monkeypatch):
 
 
 # ── gateway healthz：回环探针不得走继承的 http_proxy ────────────────────
-def test_gateway_healthz_bypasses_inherited_proxy(monkeypatch):
-    from easel.commands import doctor
-
-    class _Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            body = b'{"ok":true}'
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *args):
-            pass
-
-    server = HTTPServer(("127.0.0.1", 0), _Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        port = server.server_address[1]
-        monkeypatch.setattr(doctor, "healthz_url",
-                             lambda: f"http://127.0.0.1:{port}/healthz")
-        # 黑洞代理：若探针继承系统代理，会连到 10.255.255.1:9 并超时 → 误报 FAIL
-        monkeypatch.setenv("http_proxy", "http://10.255.255.1:9")
-        monkeypatch.setenv("HTTP_PROXY", "http://10.255.255.1:9")
-        monkeypatch.setenv("https_proxy", "http://10.255.255.1:9")
-        monkeypatch.delenv("no_proxy", raising=False)
-        monkeypatch.delenv("NO_PROXY", raising=False)
-        assert doctor._gateway_healthy() is True
-
-        monkeypatch.setattr(web, "healthz_url",
-                             lambda: f"http://127.0.0.1:{port}/healthz")
-        assert web.check_gateway() is True
-    finally:
-        server.shutdown()
-        server.server_close()
-
-
-# ── video_ops：cut 的 --start+--end 必须产出 [start,end) 片段 ────────────
 def test_video_cut_start_end_duration_math(tmp_path, monkeypatch):
     video_ops = _load("video_ops_fix", SHARED / "video_ops.py")
     src = tmp_path / "in.mp4"

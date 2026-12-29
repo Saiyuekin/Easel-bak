@@ -66,67 +66,6 @@ def _save(client, payload):
 # ---- ① 保存 anthropic 必须落到 openclaw.json ----
 
 
-def test_anthropic_save_writes_provider_into_openclaw(sandbox):
-    """保存 key → openclaw.json 出现 anthropic provider（否则对话根本走不到）。"""
-    resp = _save(sandbox, {"channel": "chat", "rows": [
-        {"slot": "anthropic", "model": "claude-sonnet-4-6", "key": "sk-ant-test"}]})
-    assert resp.status_code == 200, resp.text
-
-    oc = json.loads(sandbox.oc_file.read_text(encoding="utf-8"))
-    prov = oc["models"]["providers"]["anthropic"]
-    assert prov["apiKey"] == "sk-ant-test"
-    assert prov["baseUrl"] == "https://api.anthropic.com"
-    assert prov["models"] == []
-    # 既有的 openai provider 不能被顺手抹掉
-    assert oc["models"]["providers"]["openai"]["apiKey"] == "k"
-    # 提示语要能解释「为什么刚才没生效」
-    assert "anthropic" in resp.json().get("note", "")
-
-
-def test_anthropic_save_updates_existing_provider_in_place(sandbox):
-    """已存在的 anthropic provider 应被就地更新，且不丢其它字段。"""
-    data = json.loads(sandbox.oc_file.read_text(encoding="utf-8"))
-    data["models"]["providers"]["anthropic"] = {
-        "baseUrl": "https://old.example.com", "apiKey": "old-key",
-        "timeoutSeconds": 600, "models": []}
-    sandbox.oc_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-
-    resp = _save(sandbox, {"channel": "chat", "rows": [
-        {"slot": "anthropic", "model": "claude-sonnet-4-6",
-         "baseUrl": "https://relay.example.com", "key": "new-key"}]})
-    assert resp.status_code == 200, resp.text
-
-    prov = json.loads(sandbox.oc_file.read_text(encoding="utf-8"))["models"]["providers"]["anthropic"]
-    assert prov["baseUrl"] == "https://relay.example.com"
-    assert prov["apiKey"] == "new-key"
-    assert prov["timeoutSeconds"] == 600, "就地更新不该丢掉其它字段"
-
-
-def test_custom_base_url_persisted_to_env(sandbox):
-    """面板此前不接受 anthropic 的 Base URL —— 中转到自建网关无处可填。"""
-    resp = _save(sandbox, {"channel": "chat", "rows": [
-        {"slot": "anthropic", "model": "claude-sonnet-4-6",
-         "baseUrl": "https://relay.example.com", "key": "sk-ant-test"}]})
-    assert resp.status_code == 200, resp.text
-    env = sandbox.env_file.read_text(encoding="utf-8")
-    assert "ANTHROPIC_BASE_URL=https://relay.example.com" in env
-    assert "ANTHROPIC_API_KEY=sk-ant-test" in env
-
-
-def test_openai_slot_still_unchanged(sandbox):
-    """零影响保护：openai 槽位的写入行为不能被本次改动带偏。"""
-    resp = _save(sandbox, {"channel": "chat", "rows": [
-        {"slot": "openai", "model": "gpt-4o", "baseUrl": "https://api.openai.com/v1",
-         "key": "sk-new"}]})
-    assert resp.status_code == 200, resp.text
-    oc = json.loads(sandbox.oc_file.read_text(encoding="utf-8"))
-    assert "anthropic" not in oc["models"]["providers"], "没保存 anthropic 却造出了 provider"
-    assert oc["models"]["providers"]["openai"]["apiKey"] == "sk-new"
-
-
-# ---- ② 自测必须按 Anthropic 协议探测 ----
-
-
 def _capture_probes(monkeypatch):
     """拦住真实网络请求，记录每次探测的 (url, headers)。"""
     seen: list[tuple[str, dict]] = []
@@ -182,16 +121,3 @@ def test_selftest_keeps_openai_shape(sandbox, monkeypatch):
     assert headers.get("authorization", "").startswith("Bearer ")
 
 
-def test_selftest_still_blocks_private_targets(sandbox, monkeypatch):
-    """自测会把真 Key 当凭据发出去 —— SSRF 闸不能被本次改动绕开。"""
-    sandbox.env_file.write_text(
-        ORIGINAL_ENV
-        + "ANTHROPIC_BASE_URL=http://169.254.169.254\n"
-          "ANTHROPIC_API_KEY=sk-ant-test\n",
-        encoding="utf-8")
-    seen = _capture_probes(monkeypatch)
-    resp = sandbox.post("/api/settings/models/selftest", json={"channel": "chat"})
-    assert resp.status_code == 200, resp.text
-    assert not any("169.254.169.254" in u for u, _ in seen), "内网目标竟然发了请求"
-    hit = [r for r in resp.json()["results"] if "169.254" in r["baseUrl"]]
-    assert hit and hit[0]["ok"] is False

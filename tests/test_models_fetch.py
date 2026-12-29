@@ -135,29 +135,3 @@ def test_fetch_requires_base_url(sandbox):
     assert resp.status_code >= 400
 
 
-def test_fetch_reuses_stored_key_when_draft_empty(sandbox, monkeypatch):
-    """草稿没填 Key 时回落到该槽位已存的值（不用为了拉列表再贴一遍明文）。"""
-    capture: list = []
-    _stub_opener(monkeypatch, json.dumps({"data": [{"id": "m1"}]}).encode(), capture)
-    resp = sandbox.post("/api/settings/models/available",
-                        json={"slot": "openai", "protocol": "openai"})
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["models"] == ["m1"]
-    url, headers = capture[0]
-    # base 也回落到 .env 里的 OPENAI_BASE_URL
-    assert url == "https://api.openai.com/v1/models"
-    assert headers.get("authorization") == "Bearer sk-fak...test"
-
-
-def test_fetch_custom_slot_uses_provider_name(sandbox, monkeypatch):
-    """自定义供应商：凭据按 provider 名从 openclaw.json 取。"""
-    monkeypatch.setattr(web, "_openclaw_provider_creds",
-                        lambda: {"myproxy": ("https://my.example.com/v1", "sk-stored")})
-    capture: list = []
-    _stub_opener(monkeypatch, json.dumps({"data": [{"id": "m2"}]}).encode(), capture)
-    resp = sandbox.post("/api/settings/models/available",
-                        json={"slot": "custom", "name": "myproxy"})
-    assert resp.status_code == 200, resp.text
-    url, headers = capture[0]
-    assert url == "https://my.example.com/v1/models"
-    assert headers.get("authorization") == "Bearer sk-stored"

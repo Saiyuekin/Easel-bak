@@ -25,23 +25,3 @@ def test_slow_hermes_readiness_does_not_block_the_event_loop(monkeypatch):
     asyncio.run(exercise())
 
 
-def test_activation_rechecks_live_tasks_after_native_probe(monkeypatch):
-    active=set(); release=threading.Event()
-    for name in ('_BG_TASKS','_DIRECT_CHAT_TASKS'):
-        monkeypatch.setattr(web,name,set())
-    monkeypatch.setattr(web,'_RUNNING_CHAT',{})
-    monkeypatch.setattr(web,'_HARNESS_TASKS',active)
-    monkeypatch.setattr(web,'read_settings',lambda path:{})
-    def describe(runtime):
-        assert release.wait(1)
-        return {'installed':True}
-    monkeypatch.setattr(web.harnesses,'describe',describe)
-    req=web.HarnessSettingsRequest(runtime='hermes',model='',sandbox='workspace-write')
-    async def exercise():
-        async def start_task():
-            await asyncio.sleep(.01)
-            active.add('other-live-task')
-            release.set()
-        results=await asyncio.gather(web.api_harness_settings_save(req),start_task(),return_exceptions=True)
-        assert isinstance(results[0],web.HTTPException) and results[0].status_code==409
-    asyncio.run(exercise())

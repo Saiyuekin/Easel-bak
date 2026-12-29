@@ -3,7 +3,6 @@
 用法：
     easel chat                              # 新会话（选画像后进入）
     easel doctor                            # 检查环境
-    easel gateway {start|stop|status}       # 管理 gateway
     easel ping                              # 连通性测试
     easel skill <name> -i "..." -p <画像>   # 运行 SKILL
 """
@@ -13,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
