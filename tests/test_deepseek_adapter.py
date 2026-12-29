@@ -193,3 +193,49 @@ def test_deepseek_safe_check_does_not_surface_command_output(monkeypatch):
     assert info["installed"] is False
     assert "fake-secret" not in str(info)
     assert captured[0] == ["/fake/dsh", "--version"]
+
+
+def test_windows_shim_availability_probes_dsh_not_node(monkeypatch):
+    from easel.harnesses import deepseek
+
+    captured = []
+
+    class Result:
+        returncode = 0
+        stdout = "0.4.0-rc.1\n"
+        stderr = ""
+
+    node = "C:/npm/node.exe"
+    script = "C:/npm/node_modules/@deepseek-ai/dsh/lib/bin.js"
+    monkeypatch.setattr(deepseek, "deepseek_command",
+                        lambda: (node, script, "--profile", "acp"))
+    monkeypatch.setattr(deepseek.subprocess, "run",
+                        lambda command, **kwargs: (captured.append(command) or Result()))
+
+    assert deepseek.available() is True
+    assert captured[0] == [node, script, "--version"]
+
+
+def test_availability_requires_version_output(monkeypatch):
+    from easel.harnesses import deepseek
+
+    class Result:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    monkeypatch.setattr(deepseek, "deepseek_command", lambda: ("/fake/dsh", "--profile", "acp"))
+    monkeypatch.setattr(deepseek.subprocess, "run", lambda command, **kwargs: Result())
+
+    assert deepseek.available() is False
+
+
+def test_availability_is_false_when_dsh_is_missing(monkeypatch):
+    from easel.harnesses import deepseek
+
+    def missing():
+        raise HarnessError("dsh CLI 未安装或不在 PATH")
+
+    monkeypatch.setattr(deepseek, "deepseek_command", missing)
+    assert deepseek.available() is False
+

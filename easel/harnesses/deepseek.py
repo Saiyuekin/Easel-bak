@@ -80,13 +80,26 @@ class DeepSeekAdapter(ACPAdapter):
             "sessionId": session_id, "configId": model_option["id"], "value": model})
 
 
+def _version_command(command: list[str]) -> list[str]:
+    """Build the ``--version`` probe for a native dsh binary or a node + bin.js shim."""
+    probe = list(command)
+    if probe[-2:] == ["--profile", "acp"]:
+        probe = probe[:-2]
+    return [*probe, "--version"]
+
+
 def available() -> bool:
     """Return whether dsh is installed without exposing CLI output or credentials."""
-    command = list(deepseek_command())
+    try:
+        command = list(deepseek_command())
+    except (HarnessError, OSError):
+        return False
     try:
         result = subprocess.run(
-            command[:1] + ["--version"], capture_output=True, text=True, timeout=10,
+            _version_command(command), capture_output=True, text=True, timeout=10,
         )
     except (OSError, subprocess.TimeoutExpired):
         return False
-    return result.returncode == 0
+    # Node too old makes bin.js exit 0 silently (import.meta.main is undefined),
+    # so require actual version output instead of trusting the exit code alone.
+    return result.returncode == 0 and bool(result.stdout.strip())
