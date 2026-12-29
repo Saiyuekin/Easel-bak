@@ -142,6 +142,12 @@ dsh --version
 生效（dsh 无 `session/set_model`）。停止原因、流式事件、权限应答
 （`allow_once` / `reject_once`）与其它 ACP 底座一致。
 
+会话记忆语义（dsh 0.4.0-rc.1 实测）：同一 Easel 进程内，会话按 rpc 进程池复用
+（空闲 5 分钟回收），续轮完整保留模型上下文，实测续轮仅约 0.7s（含网络往返）；
+Web 重启或进程回收后的 `session/resume` 恢复会话身份与持久化记录，但 dsh 当前
+版本不支持 transcript 回放（上游 README 明确标注 unsupported），模型上下文不自动
+恢复。需要跨重启记忆的部署请保持 dsh 会话进程活跃，或等待上游支持回放。
+
 验收要点（在 `docs/agent-harnesses.md` 既有验收清单之外）：
 
 - 切换 DeepSeek Harness 后新建对话，验证文字回复与流式输出；
