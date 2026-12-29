@@ -65,13 +65,7 @@ class ACPAdapter:
             if session_id and rpc.native_id == session_id:
                 result = rpc.session_info
             elif session_id:
-                if not capabilities.get("loadSession"):
-                    raise HarnessError("此 ACP Agent 不支持历史续接；请新建对话")
-                result = await rpc.call("session/load", {**params, "sessionId": session_id})
-                if not isinstance(result, dict):
-                    raise HarnessError("ACP 未能载入原生会话；不会自动新建或替换历史，请检查原生会话")
-                if result.get("sessionId", session_id) != session_id:
-                    raise HarnessError("ACP 返回了不同的原生会话 ID，不会替换已有历史")
+                result = await self.load_session(rpc, params, session_id, capabilities)
             else:
                 result = await rpc.call("session/new", params)
                 session_id = result.get("sessionId", "") if isinstance(result, dict) else ""
@@ -109,6 +103,17 @@ class ACPAdapter:
                 if not pending.done():
                     pending.cancel()
                 await asyncio.gather(pending, return_exceptions=True)
+
+    async def load_session(self, rpc, params, session_id: str, capabilities: dict) -> dict:
+        """Resume a native session; harnesses may override the wire method used."""
+        if not capabilities.get("loadSession"):
+            raise HarnessError("此 ACP Agent 不支持历史续接；请新建对话")
+        result = await rpc.call("session/load", {**params, "sessionId": session_id})
+        if not isinstance(result, dict):
+            raise HarnessError("ACP 未能载入原生会话；不会自动新建或替换历史，请检查原生会话")
+        if result.get("sessionId", session_id) != session_id:
+            raise HarnessError("ACP 返回了不同的原生会话 ID，不会替换已有历史")
+        return result
 
     async def set_model(self, rpc, result, session_id: str, model: str) -> None:
         config_options = result.get("configOptions") or []

@@ -18,7 +18,7 @@ pending_prompt = None
 
 
 def send(message):
-    if runtime in ("acp", "hermes"):
+    if runtime in ("acp", "hermes", "deepseek"):
         message = {"jsonrpc": "2.0", **message}
     print(json.dumps(message), flush=True)
 
@@ -56,7 +56,11 @@ while True:
     message = receive()
     method = message.get("method")
     if method == "initialize":
-        reply(message, {"protocolVersion": 1, "agentCapabilities": {"loadSession": mode != "no-resume"}})
+        if runtime == "deepseek":
+            reply(message, {"protocolVersion": 1, "agentCapabilities": {
+                "sessionCapabilities": {"close": {}, "list": {}, "resume": mode != "no-resume"}}})
+        else:
+            reply(message, {"protocolVersion": 1, "agentCapabilities": {"loadSession": mode != "no-resume"}})
     elif method == "initialized":
         pass
     elif method == "account/read":
@@ -104,8 +108,8 @@ while True:
         if mode == "stable-resume" and method == "thread/resume":
             thread_id = message["params"]["threadId"]
         reply(message, {"thread": {"id": thread_id}})
-    elif method in ("session/new", "session/load"):
-        if method == "session/load":
+    elif method in ("session/new", "session/load", "session/resume"):
+        if method in ("session/load", "session/resume"):
             session_id = "replacement" if mode == "wrong-resume" else message["params"]["sessionId"]
         result = {"sessionId": session_id,
                   "configOptions": [{"category": "model", "id": "model", "type": "select"}]}
@@ -113,10 +117,13 @@ while True:
             result["models"] = {"availableModels": [
                 {"modelId": "provider/alpha", "name": "Alpha"},
                 {"modelId": "provider/beta"}], "currentModelId": "provider/alpha"}
-        if method == "session/load" and mode == "null-resume":
+        if method in ("session/load", "session/resume") and mode == "null-resume":
             result = None
-        elif method == "session/load" and mode == "empty-resume":
+        elif method in ("session/load", "session/resume") and mode == "empty-resume":
             result = {}
+        if runtime == "deepseek" and method == "session/resume" and result is not None:
+            # dsh's session/resume response carries configOptions only.
+            result = {"configOptions": result.get("configOptions")}
         reply(message, result)
     elif method in ("session/set_config_option", "session/set_model"):
         reply(message, {})

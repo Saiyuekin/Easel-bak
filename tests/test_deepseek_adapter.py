@@ -1,0 +1,195 @@
+import asyncio
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+from easel.harnesses import describe, store
+from easel.harnesses.base import HarnessError, RunRequest
+from easel.harnesses.commands import deepseek_command
+from easel.harnesses.deepseek import DeepSeekAdapter
+
+FIXTURE = Path(__file__).parent / "fixtures" / "harness_rpc.py"
+
+
+def test_deepseek_command_resolves_executable_without_a_shell(tmp_path, monkeypatch):
+    executable = tmp_path / "dsh"
+    executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    executable.chmod(0o755)
+    monkeypatch.setattr("easel.harnesses.commands.shutil.which", lambda name: str(executable))
+
+    assert deepseek_command() == (str(executable), "--profile", "acp")
+    assert all(isinstance(part, str) and part for part in deepseek_command())
+
+
+def test_deepseek_command_resolves_windows_npm_shim_to_node_and_bin(tmp_path, monkeypatch):
+    shim = tmp_path / "dsh.cmd"
+    shim.write_text("@echo off\n", encoding="utf-8")
+    script = tmp_path / "node_modules" / "@deepseek-ai" / "dsh" / "lib" / "bin.js"
+    script.parent.mkdir(parents=True)
+    script.write_text("", encoding="utf-8")
+    node = tmp_path / "node.exe"
+    node.write_text("", encoding="utf-8")
+    monkeypatch.setattr("easel.harnesses.commands.shutil.which",
+                        lambda name: str(shim if name == "dsh" else None))
+
+    assert deepseek_command() == (str(node), str(script), "--profile", "acp")
+
+
+def test_deepseek_windows_shim_without_package_entry_fails(monkeypatch, tmp_path):
+    shim = tmp_path / "dsh.cmd"
+    shim.write_text("@echo off\n", encoding="utf-8")
+    monkeypatch.setattr("easel.harnesses.commands.shutil.which", lambda name: str(shim))
+    monkeypatch.setattr("easel.harnesses.commands.shutil.which", lambda name: str(shim))
+
+    with pytest.raises(HarnessError, match="重新安装 CLI"):
+        deepseek_command()
+
+
+def request_for(tmp_path, mode="normal", native_id="", model=""):
+    env = {**os.environ, "OPENAI_API_KEY": "fake-secret-never-print"}
+    command = (sys.executable, str(FIXTURE), "deepseek", f"--fake-mode={mode}",
+               f"--fake-audit={tmp_path / 'audit.jsonl'}")
+    return RunRequest("hello", tmp_path, env, native_id, model, "read-only", 10, command)
+
+
+def audit(tmp_path):
+    return [__import__("json").loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()]
+
+
+def test_deepseek_is_registered_and_uses_the_acp_profile(monkeypatch):
+    from easel.harnesses import adapter
+
+    monkeypatch.setattr("easel.harnesses.commands.shutil.which", lambda name: "/fake/dsh")
+    assert "deepseek" in store.IDS
+    assert isinstance(adapter("deepseek"), DeepSeekAdapter)
+    assert DeepSeekAdapter().launch_command()[1:] == ("--profile", "acp")
+    assert DeepSeekAdapter().descriptor.label == "DeepSeek Harness"
+
+
+def test_deepseek_does_not_inherit_easel_provider_credentials():
+    env = DeepSeekAdapter._profile_env({
+        "OPENAI_API_KEY": "must-not-pass", "ANTHROPIC_AUTH_TOKEN": "also-secret",
+        "DSH_HOME": "/tmp/dsh-home", "HTTPS_PROXY": "http://proxy",
+        "EASEL_ROOT": "/tmp/project",
+    })
+    assert env == {"DSH_HOME": "/tmp/dsh-home", "HTTPS_PROXY": "http://proxy",
+                   "EASEL_ROOT": "/tmp/project"}
+
+
+def test_deepseek_profile_env_drops_authenticated_proxies():
+    env = DeepSeekAdapter._profile_env({
+        "PATH": "/usr/bin", "DSH_HOME": "/home/test/.dsh",
+        "HTTP_PROXY": "http://proxy-user:synthetic-password@proxy.local:7897",
+        "HTTPS_PROXY": "http://proxy.local:7897",
+        "DEEPSEEK_TOKEN": "synthetic-token",
+    })
+    assert env == {"PATH": "/usr/bin", "DSH_HOME": "/home/test/.dsh",
+                   "HTTPS_PROXY": "http://proxy.local:7897"}
+    assert "synthetic" not in repr(env)
+
+
+def test_deepseek_session_continues_with_session_resume_and_same_identity(tmp_path):
+    async def reject(_questions):
+        raise AssertionError("No permission expected")
+
+    adapter = DeepSeekAdapter()
+    bound = []
+
+    async def run(native_id):
+        await adapter.run(request_for(tmp_path, "stable-resume", native_id=native_id),
+                          lambda *_: None, reject, bound.append)
+
+    asyncio.run(run(""))
+    asyncio.run(run(bound[-1]))
+    methods = [item.get("method") for item in audit(tmp_path)]
+    assert methods.count("session/new") == 1
+    assert methods.count("session/resume") == 1
+    assert methods.count("session/load") == 0
+    assert methods.count("session/prompt") == 2
+    assert bound == ["native-session", "native-session"]
+
+
+def test_deepseek_resume_without_capability_fails_clearly(tmp_path):
+    async def reject(_questions):
+        raise AssertionError("No permission expected")
+
+    with pytest.raises(HarnessError, match="不支持会话续接"):
+        asyncio.run(DeepSeekAdapter().run(request_for(tmp_path, "no-resume", native_id="original"),
+                                          lambda *_: None, reject, lambda _value: None))
+    assert not any(item.get("method") == "session/resume" for item in audit(tmp_path))
+
+
+def test_deepseek_null_resume_response_is_rejected(tmp_path):
+    async def reject(_questions):
+        raise AssertionError("No permission expected")
+
+    with pytest.raises(HarnessError, match="不会自动新建或替换历史"):
+        asyncio.run(DeepSeekAdapter().run(request_for(tmp_path, "null-resume", native_id="original"),
+                                          lambda *_: None, reject, lambda _value: None))
+
+
+def test_deepseek_full_turn_emits_updates_and_binds_session(tmp_path):
+    events = []
+
+    def emit(kind, text):
+        events.append((kind, text))
+
+    bound = []
+    asyncio.run(DeepSeekAdapter().run(request_for(tmp_path), emit,
+                                      None, bound.append) if False else
+                DeepSeekAdapter().run(request_for(tmp_path), emit,
+                                      _reject_questions, bound.append))
+    assert ("thinking", "思考") in events
+    assert ("token", "你好") in events
+    assert bound == ["native-session"]
+
+
+async def _reject_questions(_questions):
+    raise AssertionError("No permission expected")
+
+
+def test_deepseek_model_override_uses_config_option(tmp_path):
+    asyncio.run(DeepSeekAdapter().run(request_for(tmp_path, model="deepseek-chat"),
+                                      lambda *_: None, _reject_questions, lambda _value: None))
+    changes = [item for item in audit(tmp_path)
+               if item.get("method") == "session/set_config_option"]
+    assert changes[0]["params"] == {"sessionId": "native-session", "configId": "model",
+                                    "value": "deepseek-chat"}
+
+
+def test_deepseek_model_override_without_config_options_fails(tmp_path):
+    with pytest.raises(HarnessError, match="模型切换能力"):
+        asyncio.run(DeepSeekAdapter().run(
+            request_for(tmp_path, "empty-resume", native_id="native-session", model="deepseek-chat"),
+            lambda *_: None, _reject_questions, lambda _value: None))
+
+
+def test_deepseek_permission_offers_only_once_options(tmp_path):
+    async def choose(questions):
+        options = questions[0]["options"]
+        assert [option["label"] for option in options] == ["1. Allow", "2. Reject"]
+        return {"permission": ["1. Allow"]}
+
+    asyncio.run(DeepSeekAdapter().run(request_for(tmp_path, "permission"),
+                                      lambda *_: None, choose, lambda _value: None))
+
+
+def test_deepseek_safe_check_does_not_surface_command_output(monkeypatch):
+    from easel.harnesses import deepseek
+
+    captured = []
+
+    class Result:
+        returncode = 2
+        stdout = ""
+        stderr = "private token fake-secret-never-print"
+
+    monkeypatch.setattr(deepseek, "deepseek_command", lambda: ("/fake/dsh", "--profile", "acp"))
+    monkeypatch.setattr(deepseek.subprocess, "run",
+                        lambda command, **kwargs: (captured.append(command) or Result()))
+    info = describe("deepseek")
+    assert info["installed"] is False
+    assert "fake-secret" not in str(info)
+    assert captured[0] == ["/fake/dsh", "--version"]

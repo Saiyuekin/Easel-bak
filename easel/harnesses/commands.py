@@ -93,3 +93,22 @@ def hermes_command(*, profile: str | None = None) -> tuple[str, ...]:
         command += ["--profile", profile]
     command.append("acp")
     return tuple(command)
+
+
+def deepseek_command() -> tuple[str, ...]:
+    """Resolve dsh to node plus its package bin; never invoke a shell shim."""
+    executable = shutil.which("dsh")
+    if not executable:
+        raise HarnessError("dsh CLI 未安装或不在 PATH；请先安装 Node 24.22.3+ 并 "
+                           "npm install -g @deepseek-ai/dsh，再重启 Easel")
+    path = Path(executable)
+    if path.suffix.lower() not in (".cmd", ".bat"):
+        return (str(path.resolve()), "--profile", "acp")
+    # Windows npm shim: dsh.cmd sits next to node_modules/@deepseek-ai/dsh/lib/bin.js.
+    script = path.parent / "node_modules" / "@deepseek-ai" / "dsh" / "lib" / "bin.js"
+    adjacent_node = path.parent / "node.exe"
+    node = str(adjacent_node) if adjacent_node.is_file() else shutil.which("node")
+    if node and script.is_file():
+        return (node, str(script), "--profile", "acp")
+    raise HarnessError("dsh 的 Windows npm 启动入口不存在，请用 "
+                       "npm install -g @deepseek-ai/dsh 重新安装 CLI 并检查 PATH")
