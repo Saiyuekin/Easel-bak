@@ -1,8 +1,9 @@
 # Agent 底座接入与本地测试
 
 Easel 将执行底座与模型供应商分开。Web **设置 → 模型配置 → 对话 → 执行引擎**
-统一选择仅聊天模式、OpenClaw、OpenCode、Codex、Hermes 或通用 ACP。
-标准安装默认安装并使用 OpenClaw；设置中可切换到已安装的其它底座，不自动安装 Codex / OpenCode / Hermes。
+统一选择仅聊天模式、OpenClaw、OpenCode、Codex、Hermes、DeepSeek Harness 或通用 ACP。
+标准安装默认安装并使用 OpenClaw；`bash setup.sh --dsh` / `.\setup.ps1 -Dsh` 显式选择
+DeepSeek Harness 模式；设置中可切换到已安装的其它底座，不自动安装 Codex / OpenCode / Hermes。
 仅使用 `--api` 安装或没有任何 Agent 配置的环境回退到仅聊天模式。
 已经保存的底座、旧版连接配置和已有 OpenClaw 安装继续生效，不自动切换。
 改动目前用于本地验证，不要求迁移原有凭证。
@@ -118,7 +119,53 @@ OpenClaw 会话与供应商设置。内部 `Adapter.run` 契约统一事件、�
 | OpenCode | `opencode acp`，私有 stdio ACP v1 | `opencode auth login` | OpenCode 原生策略，ACP 权限请求交由 Web 确认 |
 | Codex | `codex app-server`，私有 stdio 原生 RPC | `codex login` 或原生配置 | 默认 workspace-write，网络受限；额外授权需逐次确认 |
 | Hermes Agent | `hermes --profile easel acp`，私有 stdio ACP v1 | 由 Hermes 的独立 `easel` profile 管理 | Hermes 原生策略；Easel 权限确认只提供允许本次 / 拒绝 |
+| DeepSeek Harness | `dsh --profile acp`，标准 ACP stdio | dsh 原生设置（`dsh web` → 设置 → 模型） | dsh 原生策略；ACP 权限请求交由 Web 确认 |
 | 通用 ACP | 本机管理员配置的 argv | 对应 Agent 原生登录 | 对应 Agent 原生策略，不声称提供操作系统沙箱 |
+
+## DeepSeek Harness（dsh）
+
+[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`，npm 包
+`@deepseek-ai/dsh`）是 DeepSeek 官方开源的 agent harness，自带文件、命令、浏览器与技能
+工具体系。Easel 通过它的标准 ACP 服务（`dsh --profile acp`，stdio JSON-RPC）接入，
+复用与 OpenCode / Hermes 相同的 ACP 适配层：会话进程池、权限确认桥、停止/超时回收与
+引擎无关的技能注入（`harness_instructions`，无需 OpenClaw 式同步）。
+
+安装（需 Node 24.22.3+ 或 26.13.1+，dsh 0.4.0-rc.1 engines）：
+
+```bash
+npm install -g @deepseek-ai/dsh@0.4.0-rc.1
+dsh --version
+```
+
+安装器模式：`bash setup.sh --dsh`（Linux / macOS）或 `.\setup.ps1 -Dsh`（Windows），
+安装钉住版本的 dsh 并把新装环境的执行引擎初始化为 `deepseek`；已有保存的底座不受影响。
+国内镜像 `npmmirror` 尚未收录 `@deepseek-ai/dsh`，安装器会先探测所选 registry，
+查不到该版本时显式改用 `registry.npmjs.org`，不会把「包不存在」当作网络故障。
+版本可用 `EASEL_DSH_VERSION` 覆盖；dsh 处于 developer preview，升级前请回归验证。
+
+认证与模型全部由 dsh 原生管理：运行 `dsh web`，在「设置 → 模型」保存 DeepSeek API Key
+（密钥存储于 `$DSH_HOME/.credentials.yaml`，配置位于 `profiles/<profile>/cordis.patch.yml`，
+支持 DeepSeek 官方 API 及任意 OpenAI 兼容网关）。Easel 不写入、不复制、不迁移这些凭证。
+配置改动在 dsh 侧**下一轮请求即生效，无需重启**——这是它与常驻 gateway 模式
+（OpenClaw 改配置需重启网关）的关键差异。
+
+协议差异说明：dsh 实现标准 ACP 的 `session/resume`（能力声明
+`sessionCapabilities.resume`），而不是 OpenCode / Hermes 走的旧路径 `session/load`
+（能力声明 `loadSession`）。Easel 的 `DeepSeekAdapter` 相应覆写续接方法；
+`session/resume` 响应只含 `configOptions`，模型覆盖仅通过 `session/set_config_option`
+生效（dsh 无 `session/set_model`）。停止原因、流式事件、权限应答
+（`allow_once` / `reject_once`）与其它 ACP 底座一致。
+
+验收要点（在 `docs/agent-harnesses.md` 既有验收清单之外）：
+
+- 切换 DeepSeek Harness 后新建对话，验证文字回复与流式输出；
+- 同一对话续接：dsh 的持久化 session（跨进程重启）应通过 `session/resume` 恢复并
+  正确回忆上文；刷新 Web / 重启服务后同样续接，不新建历史；
+- 在 dsh（`dsh web` → 设置 → 模型）更换模型或 Key 后，Easel 内不重启、下一轮对话直接生效；
+- 工具执行：让它在 `outputs/` 生成小文件，确认 ACP 权限请求经 Web 确认
+  （允许一次 / 拒绝各一次）；
+- 首轮进程 spawn 的首 token 延迟与后续轮次（进程池复用）延迟实测记录，
+  与 OpenClaw 常驻网关模式对比。
 
 Codex 不必通过第三方 ACP 桥接，以免丢失原生流式事件和权限控制。ACP 作为可复用适配器，
 供 OpenCode 与后续实现 ACP 的 harness 接入；非 ACP 底座可在 registry 中注册独立 Adapter。
@@ -159,6 +206,8 @@ npm install -g @opencode/cli
 opencode auth login
 npm install -g @openai/codex
 codex login
+npm install -g @deepseek-ai/dsh@0.4.0-rc.1
+dsh web   # 在「设置 → 模型」保存 DeepSeek API Key
 # Linux / macOS: official Hermes installer; Windows: use the official PowerShell installer
 curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash
 # Windows: https://hermes-agent.nousresearch.com/docs/getting-started/installation
