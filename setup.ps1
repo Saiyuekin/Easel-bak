@@ -1166,9 +1166,11 @@ Step '2/8' '检测 DeepSeek Harness' 'dsh 已有安装将直接复用'
         Info "安装 DeepSeek Harness (@deepseek-ai/dsh@$script:DshVersion)..."
         # @deepseek-ai/dsh 尚未同步到 npmmirror（实测 ETARGET）：默认 registry 查不到该版本时
         # 强制改用官方源安装，而不是把「包不存在」当成网络故障吞掉。
+        # 注意 stderr 必须经 Invoke-NativeCapture（ErrorActionPreference=Continue）读取，
+        # 不能在脚本层直接 2>$null —— PS 5.1 在 Stop 偏好下会把原生命令 stderr 变成终止错误。
         $script:DshRegistryArgs = @()
-        $null = & $NpmCommand @('view', "@deepseek-ai/dsh@$script:DshVersion", 'version', '--fetch-timeout=5000', '--fetch-retries=0') 2>$null
-        if ($LASTEXITCODE -ne 0) {
+        $npmView = Invoke-NativeCapture $NpmCommand @('view', "@deepseek-ai/dsh@$script:DshVersion", 'version', '--fetch-timeout=5000', '--fetch-retries=0')
+        if (-not $npmView.Ok) {
             Warn "当前 npm registry 未收录 @deepseek-ai/dsh@$script:DshVersion，改用官方源安装"
             $script:DshRegistryArgs = @('--registry', 'https://registry.npmjs.org')
         }
@@ -1223,14 +1225,18 @@ if (-not (Test-Path $envPath)) { Copy-Item (Join-Path $Root '.env.example') $env
 $envValues = Read-EnvFile $envPath
 
 if ($SkipOpenClaw) {
-    $engineDefault = if ($Dsh) { 'deepseek' } else { 'api' }
     Step '6/8' '准备执行引擎设置' '进入 Web 后选择已安装的 Agent；不迁移原生凭证'
+    $engineDefault = if ($Dsh) { 'deepseek' } else { 'api' }
     if ($script:TuiEnabled) {
+        $engineDefault = if ($Dsh) { 'deepseek' } else { 'api' }
         $engineSetup = Invoke-NativeCapture $Python @('-m','easel.installation',$Root,$engineDefault)
         [void](Write-NativeOutput $engineSetup.Output)
         if (-not $engineSetup.Ok) { Fail '执行引擎设置初始化失败；已有配置未覆盖，请检查文件后重试。' }
+    } elseif ($Dsh) {
+        & $Python -m easel.installation $Root deepseek
+        if ($LASTEXITCODE -ne 0) { Fail '执行引擎设置初始化失败；已有配置未覆盖，请检查文件后重试。' }
     } else {
-        & $Python -m easel.installation $Root $engineDefault
+        & $Python -m easel.installation $Root api
         if ($LASTEXITCODE -ne 0) { Fail '执行引擎设置初始化失败；已有配置未覆盖，请检查文件后重试。' }
     }
 } else {
