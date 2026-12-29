@@ -71,7 +71,7 @@ def load_profile_text(name: str) -> str:
 def persona_prefix(name: str | None) -> str:
     """把画像作为消息前缀内联。无画像或画像不存在时返回空串。
 
-    明确账号记忆作用域，避免 OpenClaw 的全局 MEMORY.md 污染并行画像会话。
+    明确账号记忆作用域，避免全局 MEMORY.md 污染并行画像会话。
     """
     if name and profile_exists(name):
         return (
@@ -104,7 +104,7 @@ def turn_reminder() -> str:
 
 
 def chat_turn_message(user_message: str, name: str | None) -> str:
-    """构造发给 OpenClaw 的一轮对话消息：画像前缀（如有）+ 用户原文 + 末尾行为提醒。
+    """构造发给执行引擎的一轮对话消息：画像前缀（如有）+ 用户原文 + 末尾行为提醒。
 
     末尾提醒先判断本轮意图，再选择必要的 SKILL；简单问题不自动启动工作流。
     对用户不可见（前端只显示用户原文），只进 OpenClaw 上下文。

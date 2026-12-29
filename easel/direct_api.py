@@ -1,4 +1,4 @@
-"""OpenAI-compatible chat without an OpenClaw installation or Gateway."""
+"""OpenAI-compatible chat without any agent installation."""
 from __future__ import annotations
 
 import hashlib
