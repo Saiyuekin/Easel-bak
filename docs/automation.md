@@ -90,6 +90,8 @@ Type=simple
 User=youruser
 WorkingDirectory=/opt/Easel
 ExecStart=/opt/Easel/.venv/bin/easel scheduler
+# 重启/更新调度器时不误杀正在执行的自动化运行子进程
+KillMode=process
 Restart=always
 RestartSec=5
 

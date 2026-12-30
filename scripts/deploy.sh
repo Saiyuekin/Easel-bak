@@ -166,6 +166,8 @@ Environment=EASEL_ROOT=${dir}
 Environment=PYTHONUNBUFFERED=1
 EnvironmentFile=-${dir}/.env
 ExecStart=${easel_bin} scheduler
+# 重启/更新调度器时不误杀正在执行的自动化运行子进程（runner 完成后自行写回 SQLite）
+KillMode=process
 Restart=always
 RestartSec=5
 
@@ -421,6 +423,9 @@ cmd_rollback() {
         esac
     done
     cd "$dir"
+    if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+        die "工作区有未提交改动，已中止回滚（请先 git stash / 清理后再执行）"
+    fi
     if [ -z "$target" ]; then
         [ -f "$dir/outputs/_deploy/previous_commit" ] || die "没有可回滚的上一次提交记录（请指定 COMMIT）"
         target="$(cat "$dir/outputs/_deploy/previous_commit")"

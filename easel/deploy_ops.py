@@ -328,6 +328,9 @@ def _do_update(root: Path, op: dict, log) -> None:
 
 
 def _do_rollback(root: Path, op: dict, commit: str, log) -> None:
+    info = git_info(root)
+    if info.get("dirty"):
+        raise DeployError("工作区有未提交改动，已中止回滚（请先清理或 git stash）")
     target = (commit or "").strip() or _read_previous(root)
     if not target:
         raise DeployError("没有可回滚的上一次提交记录（请指定 commit）")

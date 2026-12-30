@@ -85,6 +85,30 @@ Web 设置页的「更多设置」里提供与 `deploy.sh` 等价的运维面板
 `bash scripts/deploy.sh install-service` 即可补上，或继续使用命令行 `bash scripts/deploy.sh restart`。
 没有 systemd 的环境下页面仍可查看状态/检查更新/拉取代码，但重启需手动进行（页面会提示）。
 
+## 三、代码与运行数据分离（更新不影响使用）
+
+**原则：Git 只跟踪程序代码；所有配置、账号、产物与任务状态都在被忽略的路径或仓库之外，`update` / `rollback` 只改写被跟踪文件，不会触碰运行数据。**
+
+| 类别 | 位置 | 是否入库 | 说明 |
+|---|---|---|---|
+| 程序代码 / 技能 / 前端构建 | 仓库根（`easel/`、`web/`、`skills/builtin/`、`web/frontend/dist/` 等） | ✅ 跟踪 | `update`/`rollback` 只改这些 |
+| 模型与通知配置、密钥 | 项目根 `.env` | 忽略 | `git pull`/`reset` 不改；systemd 通过 `EnvironmentFile` 注入 |
+| 内容产物、会话、登录状态、图标、发布记录、日历/选题、自动化任务库 | `outputs/**`（`outputs/_login`、`outputs/_sessions`、`outputs/_automation/automation.db`、`outputs/_schedule.json`、`outputs/_ideas.json` 等） | 忽略 | 更新/回滚完全保留 |
+| 用户账号画像 | `profiles/<画像>/`（仅 `_template/` 入库） | 忽略 | 更新/回滚保留 |
+| 热点数据源等本地配置 | `config/trend-sources.json`、`config/trend-collectors/` | 忽略 | 保留 |
+| 第三方凭证写在技能目录下的文件 | 如 `skills/builtin/skill-wechat-publisher/wechat-publisher.yaml`、`cookies.json` | 被 `.gitignore` 忽略 | 即使路径在 `skills/` 下也不会被更新覆盖 |
+| 浏览器登录态目录 | `~/.easel-browser-profiles`（仓库外） | — | 各平台登录会话，不在仓库内 |
+| dsh 配置与凭证 | `~/.dsh/`（`$DSH_HOME`，仓库外） | — | 模型/Key 配置 |
+| 虚拟环境 | `.venv/`、`node_modules/` | 忽略 | `pip install -e .` 仅在依赖清单变化时执行 |
+
+更新 / 回滚对运行中的影响与保护：
+
+- **正在执行的自动化任务不会被重启打断**：`easel-scheduler.service` 设置了 `KillMode=process`（systemd 只重启调度主进程，不杀其 runner 子进程）；runner 继续执行并把结果写回 SQLite，新调度器启动后照常接管；Web 页面状态不丢。
+- **`update` / `rollback` 遇到被跟踪文件的本地改动会中止**（工作区 dirty 检查），不会覆盖本地修改；未跟踪 / 被忽略文件（`outputs/`、`.env`、`profiles/` 等）不受 `merge --ff-only` / `reset --hard` 影响。
+- **Web 重启会中断正在进行的对话请求**（SSE 连接断开），历史已落库，刷新页面后可继续；更新面板确认框会提示这一点。恢复后页面自动重连并显示操作结果。
+- **重新安装（保留数据）**：不建议删除整个目录重来。原地重装直接 `cd /opt/Easel && bash setup.sh`（幂等，重装依赖、不动 `outputs/`、`.env`、`profiles/`）或 `bash scripts/deploy.sh install`（会复用已有仓库与数据并重装服务）；
+  若必须迁到新目录：拷贝 `outputs/`、`profiles/`、`.env`、`config/trend-*.json`，以及仓库外的 `~/.dsh`、`~/.easel-browser-profiles`。
+
 ## 三、Windows 本机更新
 
 ```powershell
@@ -140,6 +164,8 @@ Environment=EASEL_ROOT=/opt/Easel
 Environment=PYTHONUNBUFFERED=1
 EnvironmentFile=-/opt/Easel/.env
 ExecStart=/opt/Easel/.venv/bin/easel scheduler
+# 重启/更新调度器时不误杀正在执行的自动化运行子进程
+KillMode=process
 Restart=always
 RestartSec=5
 [Install]

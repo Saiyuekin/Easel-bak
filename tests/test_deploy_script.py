@@ -35,7 +35,7 @@ def test_deploy_script_wires_update_restart_and_systemd():
         "--scheduler off", "ExecStart=${easel_bin} scheduler",
         "systemctl restart", "systemctl enable", "systemctl daemon-reload",
         "/api/status", "/api/automation/status",
-        "previous_commit", "Restart=always",
+        "previous_commit", "Restart=always", "KillMode=process",
     ):
         assert token in text, f"missing deploy.sh token: {token}"
 

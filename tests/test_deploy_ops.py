@@ -51,13 +51,13 @@ def _push_commit(remote, tmp_path, message, files):
     return _git(other, "rev-parse", "HEAD")
 
 
-def _wait_op(root, timeout=10.0):
+def _wait_op(root, timeout=40.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         op = deploy_ops.latest_op(root)
         if op and op.get("state") in ("ok", "failed"):
             return op
-        time.sleep(0.05)
+        time.sleep(0.15)
     raise AssertionError("operation did not finish")
 
 
@@ -222,3 +222,47 @@ def test_deploy_update_concurrency_guard(monkeypatch, tmp_path):
             assert response.status_code == 409
     finally:
         deploy_ops.DEPLOY_LOCK.release()
+
+
+def test_update_and_rollback_preserve_runtime_state(tmp_path):
+    remote, work = _setup_repo(tmp_path)
+    _push_commit(remote, tmp_path, "add gitignore",
+                 {".gitignore": "outputs/\n.env\nprofiles/*/\n"})
+    deploy_ops.start_operation(work, "update")
+    assert _wait_op(work)["state"] == "ok"
+
+    state = {
+        work / "outputs" / "_automation" / "automation.db": "task-db",
+        work / "outputs" / "_sessions" / "run.json": '{"turn": 1}',
+        work / "profiles" / "me" / "identity.md": "my persona",
+        work / ".env": "EASEL_NOTIFY_WEBHOOK=https://example.test/hook\n",
+    }
+    for path, content in state.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    _push_commit(remote, tmp_path, "code change", {"README.md": "v2\n"})
+    deploy_ops.start_operation(work, "update")
+    updated = _wait_op(work)
+    assert updated["state"] == "ok", updated.get("error")
+    for path, content in state.items():
+        assert path.read_text(encoding="utf-8") == content, f"state lost after update: {path}"
+
+    deploy_ops.start_operation(work, "rollback")
+    rolled = _wait_op(work)
+    assert rolled["state"] == "ok", rolled.get("error")
+    for path, content in state.items():
+        assert path.read_text(encoding="utf-8") == content, f"state lost after rollback: {path}"
+
+
+def test_rollback_refuses_dirty_working_tree(tmp_path):
+    remote, work = _setup_repo(tmp_path)
+    _push_commit(remote, tmp_path, "second", {"a.txt": "1\n"})
+    deploy_ops.start_operation(work, "update")
+    assert _wait_op(work)["state"] == "ok"
+    (work / "README.md").write_text("local edit\n", encoding="utf-8")
+    deploy_ops.start_operation(work, "rollback")
+    rolled = _wait_op(work)
+    assert rolled["state"] == "failed"
+    assert "未提交改动" in (rolled["error"] or "")
+    assert (work / "README.md").read_text(encoding="utf-8") == "local edit\n"

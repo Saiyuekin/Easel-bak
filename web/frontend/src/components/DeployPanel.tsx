@@ -98,9 +98,9 @@ export default function DeployPanel() {
   const runAction = async (action: 'update' | 'restart' | 'rollback') => {
     if (action === 'update') {
       const targetBranch = status?.git.branch || status?.defaultBranch || 'deepseek';
-      if (!window.confirm(`将从 origin/${targetBranch} 拉取最新代码并重启服务（约几秒钟内页面会短暂断连后自动恢复）。继续吗？`)) return;
+      if (!window.confirm(`将从 origin/${targetBranch} 拉取最新代码并重启服务（约几秒内页面会短暂断连后自动恢复）。正在进行的对话会中断；正在执行的自动化任务、配置、账号和产物不受影响。继续吗？`)) return;
     }
-    if (action === 'restart' && !window.confirm('确定重启 Easel Web 与自动化调度服务？页面会短暂断连后自动恢复。')) return;
+    if (action === 'restart' && !window.confirm('确定重启 Easel Web 与自动化调度服务？页面会短暂断连；正在进行的对话会中断，自动化任务与数据不受影响。')) return;
     if (action === 'rollback' && !window.confirm('确定回滚到上次更新前的提交并重启服务？')) return;
     setBusy(true);
     setError('');
