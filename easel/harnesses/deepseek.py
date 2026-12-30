@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from dataclasses import replace
 from urllib.parse import urlsplit
 
+from easel.dsh_model import KEY_ENV_NAME, ensure_patch, unified_model
+
 from .acp import ACPAdapter
 from .base import Descriptor, HarnessError, RunRequest
 from .commands import deepseek_command
@@ -15,8 +17,8 @@ from .commands import deepseek_command
 class DeepSeekAdapter(ACPAdapter):
     descriptor = Descriptor(
         "deepseek", "DeepSeek Harness", "ACP v1",
-        "npm install -g @deepseek-ai/dsh（Node 24.22.3+）；在 dsh 设置中配置模型与 API Key，"
-        "详见 docs/agent-harnesses.md",
+        "npm install -g @deepseek-ai/dsh（Node 24.22.3+）；在 设置 → 模型配置 → 对话与脚本 "
+        "填写统一模型即可（自动同步到 dsh），详见 docs/agent-harnesses.md",
     )
 
     def launch_command(self) -> tuple[str, ...]:
@@ -35,6 +37,7 @@ class DeepSeekAdapter(ACPAdapter):
             "EASEL_PUBLISH_MODE", "EASEL_CALENDAR_AUTORECORD",
             "EASEL_MAX_SKILLS_IN_PROMPT", "EASEL_MAX_SKILLS_PROMPT_CHARS",
             "EASEL_OUTPUTS_DIR", "EASEL_DATA_DIR",
+            "EASEL_DSH_MODEL_API_KEY",
         }
         proxy_names = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"}
         safe = {}
@@ -54,8 +57,24 @@ class DeepSeekAdapter(ACPAdapter):
 
     async def run(self, request: RunRequest, emit, ask, bind):
         # request.command is retained as a fake-process injection point for tests.
+        raw_env = dict(request.env)
+        if not raw_env.get(KEY_ENV_NAME):
+            # The unified model key may live only in .env (e.g. automation/CLI runs).
+            config = unified_model(request.cwd, raw_env)
+            key = (config or {}).get("key") or raw_env.get("EASEL_DIRECT_API_KEY", "")
+            if key:
+                raw_env[KEY_ENV_NAME] = key
         command = request.command or self.launch_command()
-        await super().run(replace(request, command=command, env=self._profile_env(request.env)),
+        model = request.model
+        if not request.command:
+            try:
+                patch = ensure_patch(request.cwd, raw_env, model_override=model)
+            except OSError:
+                patch = None
+            if patch is not None:
+                command = (*command, "--patch", str(patch))
+                model = ""  # the generated patch already sets the model
+        await super().run(replace(request, command=command, env=self._profile_env(raw_env), model=model),
                           emit, ask, bind)
 
     async def load_session(self, rpc, params, session_id: str, capabilities: dict) -> dict:

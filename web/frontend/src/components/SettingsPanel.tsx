@@ -239,7 +239,9 @@ export default function SettingsPanel({ onClose, banner = '' }: Props) {
     let alive = true;
     if (!harness) return;
     setModelLoading(true);
-    const configuration = selectedHarness === 'api' ? selectedHarness : undefined;
+    // api / deepseek 共用 .env 里的统一对话模型配置；其余底座走各自原生配置。
+    const configuration = selectedHarness === 'api' || selectedHarness === 'deepseek'
+      ? selectedHarness : undefined;
     fetchWithRetry(() => fetchModelChannels(configuration), 5, 15000)
       .then((d) => {
         if (!alive) return;
@@ -673,16 +675,16 @@ export default function SettingsPanel({ onClose, banner = '' }: Props) {
             <button
               className="btn btn-sm btn-primary"
               onClick={() => void saveCurrent()}
-              disabled={saving || modelLoading || sec !== 'model' || (chan === 'chat' && (selectedHarness !== harness || harness !== 'api'))}
-              title={chan === 'chat' && harness !== 'api' ? '请使用下方「保存底座」保存原生配置' : undefined}
+              disabled={saving || modelLoading || sec !== 'model' || (chan === 'chat' && (selectedHarness !== harness || (harness !== 'api' && harness !== 'deepseek')))}
+              title={chan === 'chat' && harness !== 'api' && harness !== 'deepseek' ? '请使用下方「保存底座」保存原生配置' : undefined}
             >
               {saving ? '保存中…' : '保存配置'}
             </button>
             <button
               className="btn btn-sm"
               onClick={() => void doSelftest(sec === 'model' ? chan : 'all')}
-              disabled={testing || modelLoading || selectedHarness !== harness || (harness !== 'api' && (sec !== 'model' || chan === 'chat'))}
-              title={harness !== 'api' ? '原生对话请发送消息或运行 easel ping 验证' : undefined}
+              disabled={testing || modelLoading || selectedHarness !== harness || ((harness !== 'api' && harness !== 'deepseek') && (sec !== 'model' || chan === 'chat'))}
+              title={harness !== 'api' && harness !== 'deepseek' ? '原生对话请发送消息或运行 easel ping 验证' : undefined}
             >
               {testing ? '自测中…' : '全部自测'}
             </button>
@@ -732,16 +734,21 @@ export default function SettingsPanel({ onClose, banner = '' }: Props) {
                   <HarnessSettings onChange={setHarness} onSelect={setSelectedHarness}
                     previewRequest={harnessPreview} onPreviewHandled={clearHarnessPreview} />
                 </div>}
-                {chan === 'chat' && selectedHarness === 'api' && (
+                {chan === 'chat' && (selectedHarness === 'api' || selectedHarness === 'deepseek') && (
                   <section className="st-panel active">
                     <div className="panel-top">
-                      <strong>仅聊天模式 API 配置</strong>
+                      <strong>{selectedHarness === 'deepseek' ? '统一模型配置（DeepSeek Harness）' : '仅聊天模式 API 配置'}</strong>
                       <span className={`pill ${chatOk ? 'ok' : 'off'}`}><span className="dot" />{chatOk ? '已配置' : '未配置'}</span>
                       {selftest && <span className="desc">上次自测 {hhmm(selftest.testedAt)}</span>}
                       <span className="spacer" />
                       <button className="btn btn-sm" onClick={() => void doSelftest('chat')} disabled={testing || selectedHarness !== harness}>自测本通道</button>
                     </div>
                     {renderBoard(chatRows, { onRow: (i, p) => updateRow(setChatRows, i, p), onPrimary: setPrimaryRow, onRemove: removeRow }, 'chat')}
+                    <div className="foot-note">
+                      {selectedHarness === 'deepseek'
+                        ? '只配这一处即可：仅聊天模式直接使用，DeepSeek Harness 每轮对话前会自动生成 dsh 模型覆盖（--patch）并通过环境变量传递 Key（不写入 dsh 配置文件）。留空则沿用 dsh 原生配置；保存后下一轮生效，无需重启。'
+                        : '保存即写入 .env，下一轮生效；留空表示沿用旧 Key。'}
+                    </div>
                 </section>
                 )}
 

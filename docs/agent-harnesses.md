@@ -1,7 +1,8 @@
 # Agent 底座接入与本地测试
 
-Easel 将执行底座与模型供应商分开。Web **设置 → 模型配置 → 对话 → 执行引擎**
-统一选择仅聊天模式、DeepSeek Harness、OpenCode、Codex、Hermes 或通用 ACP。
+Easel 将执行底座与模型供应商分开。Web **设置 → 模型配置 → 对话与脚本** 统一选择执行引擎
+（仅聊天模式、DeepSeek Harness、OpenCode、Codex、Hermes 或通用 ACP）并配置统一模型；
+仅聊天模式与 DeepSeek Harness 共用同一份 `.env` 模型配置（自动同步到 dsh）。
 标准安装默认安装并使用 DeepSeek Harness（dsh）；`bash setup.sh --api` / `.\setup.ps1 -SkipOpenClaw`
 选择仅聊天模式；设置中可切换到已安装的其它底座，不自动安装 Codex / OpenCode / Hermes。
 没有 Agent 配置的环境回退到仅聊天模式。已保存的底座选择继续生效，不自动切换。
@@ -105,7 +106,7 @@ Windows 启动、API 直连、会话锁和登录修复。这次不整块合并�
 | OpenCode | `opencode acp`，私有 stdio ACP v1 | `opencode auth login` | OpenCode 原生策略，ACP 权限请求交由 Web 确认 |
 | Codex | `codex app-server`，私有 stdio 原生 RPC | `codex login` 或原生配置 | 默认 workspace-write，网络受限；额外授权需逐次确认 |
 | Hermes Agent | `hermes --profile easel acp`，私有 stdio ACP v1 | 由 Hermes 的独立 `easel` profile 管理 | Hermes 原生策略；Easel 权限确认只提供允许本次 / 拒绝 |
-| DeepSeek Harness | `dsh --profile acp`，标准 ACP stdio | dsh 原生设置（`dsh web` → 设置 → 模型） | dsh 原生策略；ACP 权限请求交由 Web 确认 |
+| DeepSeek Harness | `dsh --profile acp`，标准 ACP stdio | 统一模型配置（`EASEL_DIRECT_API_*`，自动生成 dsh `--patch`）或 dsh 原生设置 | dsh 原生策略；ACP 权限请求交由 Web 确认 |
 | 通用 ACP | 本机管理员配置的 argv | 对应 Agent 原生登录 | 对应 Agent 原生策略，不声称提供操作系统沙箱 |
 
 ## DeepSeek Harness（dsh）
@@ -145,17 +146,34 @@ bin 目录加入当前进程 PATH，并在尚未保存底座选择时把执行�
 引擎不允许卸载（需先切换到其它引擎或仅聊天模式）；Hermes 与通用 ACP 仍按各自的安装提示手动配置。
 dsh 版本仍可用 `EASEL_DSH_VERSION` 显式固定。
 
-认证与模型全部由 dsh 原生管理：运行 `dsh web`，在「设置 → 模型」保存 DeepSeek API Key
-（密钥存储于 `$DSH_HOME/.credentials.yaml`，配置位于 `profiles/<profile>/cordis.patch.yml`，
-支持 DeepSeek 官方 API 及任意 OpenAI 兼容网关）。Easel 不写入、不复制、不迁移这些凭证。
-配置改动在 dsh 侧**下一轮请求即生效，无需重启**——这是它与常驻 gateway 模式
-（常驻网关改配置需重启）的关键差异。
+### 统一模型配置（Easel 与 dsh 共用一份）
+
+在 Web「设置 → 模型配置 → 对话与脚本」填写一次模型配置（写入项目 `.env` 的
+`EASEL_DIRECT_API_BASE_URL` / `EASEL_DIRECT_API_MODEL` / `EASEL_DIRECT_API_KEY`，支持任意
+OpenAI 兼容网关，无需鉴权的本地网关可留空 Key），仅聊天模式与 DeepSeek Harness 会同时生效：
+
+- 保存时 Easel 在 `outputs/_harness/dsh-model.patch.yml` 生成 dsh 配置覆盖层（位于
+  `EASEL_OUTPUTS_DIR` 配置的目录下），每次 `DeepSeekAdapter.run` 启动 dsh 前也会按当前配置
+  重新校验/生成；dsh 以 `dsh --profile acp --patch <该文件>` 启动。
+- 覆盖层用 `- insert:` 添加独立路由 `easel-gateway`（插件
+  `@deepseek-ai/dsh-llm-pi-ai/provider`，`api: openai-completions`，`baseURL` 即统一配置的
+  根地址），并覆盖 `acp` 的 `provider` / `model` 选择。你原有的 dsh 原生 provider 与 profile
+  配置保留不动；Easel 不修改 `~/.dsh` 下任何文件。
+- **密钥不落盘到覆盖层/配置文件**：provider 只声明 `apiKeyEnv: EASEL_DSH_MODEL_API_KEY`，
+  Easel 把 `EASEL_DIRECT_API_KEY` 的值通过 dsh 子进程环境传入（dsh 凭据解析按需读取启动环境）。
+  如果统一配置未填 Key，则覆盖层省略 `apiKeyEnv`，走 keyless 路由。
+- 清空统一模型配置后，过期覆盖层会被删除，dsh 回到自身原生设置（`~/.dsh/.credentials.yaml`
+  与 `profiles/<profile>/cordis.patch.yml`）；仍可直接运行 `dsh web` → 设置 → 模型 用原生方式配置。
+- Agent 底座设置中的「模型覆盖」在 DeepSeek Harness 下也会并入覆盖层的 `acp.model` 与
+  `models` 列表，而不是发起 `session/set_config_option`。
+- 模型/根地址/Key 保存后在下一轮对话生效，无需重启 Easel。
 
 协议差异说明：dsh 实现标准 ACP 的 `session/resume`（能力声明
 `sessionCapabilities.resume`），而不是 OpenCode / Hermes 走的旧路径 `session/load`
 （能力声明 `loadSession`）。Easel 的 `DeepSeekAdapter` 相应覆写续接方法；
-`session/resume` 响应只含 `configOptions`，模型覆盖仅通过 `session/set_config_option`
-生效（dsh 无 `session/set_model`）。停止原因、流式事件、权限应答
+`session/resume` 响应只含 `configOptions`，未启用统一模型覆盖时的模型切换仍通过
+`session/set_config_option` 生效（dsh 无 `session/set_model`）；启用统一模型覆盖时模型由
+`--patch` 覆盖层的 `acp.config.model` 决定。停止原因、流式事件、权限应答
 （`allow_once` / `reject_once`）与其它 ACP 底座一致。
 
 会话记忆语义（dsh 0.4.0-rc.1 实测）：同一 Easel 进程内，会话按 rpc 进程池复用
@@ -169,7 +187,8 @@ Web 重启或进程回收后的 `session/resume` 恢复会话身份与持久化�
 - 切换 DeepSeek Harness 后新建对话，验证文字回复与流式输出；
 - 同一对话续接：dsh 的持久化 session（跨进程重启）应通过 `session/resume` 恢复并
   正确回忆上文；刷新 Web / 重启服务后同样续接，不新建历史；
-- 在 dsh（`dsh web` → 设置 → 模型）更换模型或 Key 后，Easel 内不重启、下一轮对话直接生效；
+- 在 Web「设置 → 模型配置 → 对话与脚本」保存统一模型/Key 后，仅聊天模式与 DeepSeek Harness
+  都不重启、下一轮对话直接生效；清空统一配置后回到 `dsh web` → 设置 → 模型 的原生配置；
 - 工具执行：让它在 `outputs/` 生成小文件，确认 ACP 权限请求经 Web 确认
   （允许一次 / 拒绝各一次）；
 - 首轮进程 spawn 的首 token 延迟与后续轮次（进程池复用）延迟实测记录，
@@ -198,7 +217,8 @@ Windows PowerShell：
 .\setup.ps1 -SkipOpenClaw -NonInteractive   # 仅 Web（仅聊天模式）
 ```
 
-安装后运行 `dsh web`，在「设置 → 模型」保存 DeepSeek API Key；随后 `easel web` 新建对话即可使用。
+安装后运行 `easel web`，在「设置 → 模型配置 → 对话与脚本」填写统一模型配置（自动同步到 dsh），
+或运行 `dsh web` 在「设置 → 模型」保存 DeepSeek API Key；随后新建对话即可使用。
 尚未配置 Key 时也可以进入 Web、管理配置与账号，但对话需要 Key 或切换到已认证的其它引擎。
 重跑安装不会覆盖已保存的底座、模型、沙箱或凭证，不用 `EASEL_AGENT_RUNTIME` 锁住页面选择。
 

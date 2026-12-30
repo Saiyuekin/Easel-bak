@@ -57,9 +57,12 @@ EASEL_DIRECT_API_KEY=your-real-gateway-key
 
 Use a base URL including `/v1`, not the full `/chat/completions` URL. Leave the key empty for gateways without authentication.
 
-- `bash setup.sh` installs DeepSeek Harness (dsh) by default; engine credentials and
-  models are configured in dsh itself (`dsh web` → Settings → Models) and take effect
-  for Easel on the next turn without restarts.
+- `bash setup.sh` installs DeepSeek Harness (dsh) by default. Configure the model once in
+  Web *Settings → Model configuration → Chat & scripts* (`EASEL_DIRECT_API_*`); both
+  chat-only mode and DeepSeek Harness share it. Easel generates a dsh `--patch` overlay
+  (`outputs/_harness/dsh-model.patch.yml`) and passes the key only via the subprocess
+  environment. Changes take effect on the next turn without restarts. Leave it empty to use
+  dsh's native settings (`dsh web` → Settings → Models).
 - `bash setup.sh --api` selects the chat-only mode (direct model API, no tool execution).
 - Direct mode supports streaming chat, separate multi-turn history, profiles, text/image attachments, stop, and reconnection. It cannot execute local tools, skills, or publishing. Start a new conversation after changing modes.
 - Direct configuration only reads `EASEL_DIRECT_API_*`; it never falls back to `OPENAI_*`. CLI `chat`, `ping`, and `doctor` recognize direct mode. `ping` verifies actual connectivity; a configured badge alone does not.
@@ -213,10 +216,13 @@ The Windows installer uses `winget` to install missing system tools when availab
 `bash setup.sh` is a rerunnable installer. It detects and reuses an existing dsh
 installation and initializes the DeepSeek Harness execution engine for new installs.
 
-**Engine credentials live in dsh itself — the installer never asks for them.**
-After installing, run `dsh web`, open *Settings → Models*, and save your DeepSeek API key
-(also supports any OpenAI-compatible gateway). Key or model changes take effect for Easel
-on the next turn without restarts. Then run `easel web` and start a conversation.
+**Configure the model only once — the installer never asks for it.**
+After installing, run `easel web`, open *Settings → Model configuration → Chat & scripts*,
+and save the unified model config (base URL, model, API key; any OpenAI-compatible gateway).
+Chat-only mode and DeepSeek Harness share this single config: Easel generates a dsh
+`--patch` overlay and passes the key only through the environment, so changes take effect
+on the next turn without restarts. If left empty, Easel uses dsh's native settings
+(`dsh web` → Settings → Models).
 
 The installer is fully non-interactive apart from one question (whether to create `.venv`, which takes
 its default when stdin is not a TTY), so it is safe for CI. Non-fatal problems — FFmpeg, Chromium,
@@ -324,7 +330,7 @@ Easel/
 └── docs/                     Specifications, capability map, and architecture docs
 ```
 
-The Web workspace defaults to port `7860`. The execution engine (DeepSeek Harness) has no resident gateway: Easel starts a `dsh --profile acp` subprocess per conversation and reuses it, with no fixed port. dsh keeps its own configuration and credentials under `$DSH_HOME`.
+The Web workspace defaults to port `7860`. The execution engine (DeepSeek Harness) has no resident gateway: Easel starts a `dsh --profile acp` subprocess per conversation and reuses it, with no fixed port. The unified model config lives in the project `.env` and is passed to dsh as a `--patch` overlay; dsh's native configuration and credentials remain under `$DSH_HOME` untouched.
 
 Hermes Agent is also available in **Settings → Agent runtime**, through its native ACP server and a separate `easel` profile. Credentials stay in Hermes. See [the Harness guide](docs/agent-harnesses.md).
 

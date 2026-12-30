@@ -782,6 +782,12 @@ def _direct_api_enabled() -> bool:
     return _harness_settings()["runtime"] == "api"
 
 
+def _unified_model_runtime(runtime: str | None = None) -> bool:
+    """Whether a runtime shares Easel's single chat model config (.env EASEL_DIRECT_API_*)."""
+    selected = runtime if runtime is not None else _harness_settings()["runtime"]
+    return selected in ("api", "deepseek")
+
+
 def _harness_settings() -> dict:
     try:
         return harness_store.settings(OUTPUTS_DIR, read_settings(ENV_FILE))
@@ -812,7 +818,7 @@ def _model_target_allowed(base: str, slot: str = "") -> bool:
     # Trust only the exact gateway configured by the user, not arbitrary private URLs.
     settings = read_settings(ENV_FILE)
     configured = settings.get("EASEL_DIRECT_API_BASE_URL", "").strip().rstrip("/")
-    if slot == "direct-api" and _direct_api_enabled() and base.rstrip("/") == configured:
+    if slot == "direct-api" and _unified_model_runtime() and base.rstrip("/") == configured:
         try:
             api_config(settings, require_model=False)
             return True
@@ -1093,8 +1099,12 @@ async def api_settings_bootstrap():
     runtime = _harness_settings()["runtime"]
     installed = True if direct else (await asyncio.to_thread(harnesses.describe, runtime))["installed"]
     if not direct:
+        detail = ("CLI 已安装；可在 设置 → 模型配置 → 对话与脚本 填写统一模型配置（自动同步到 dsh），"
+                  "或使用 dsh 原生配置后发送消息验证"
+                  if runtime == "deepseek" else
+                  "CLI 已安装；请在终端完成原生登录，并发送消息验证模型可用性")
         return {"modelConfigured": installed, "envKeyOk": installed, "routeOk": installed,
-                "routeDetail": "CLI 已安装；请在终端完成原生登录，并发送消息验证模型可用性",
+                "routeDetail": detail,
                 "gatewayUp": installed, "openclawConfigExists": False, "installWarnings": [],
                 "runtime": runtime, "authVerified": False}
     env_ok = False
@@ -1425,7 +1435,8 @@ def _mask_key(v: str) -> str:
 def _model_channels(runtime: str | None = None) -> dict:
     env = _read_env()
     primary = ""
-    direct = runtime == "api" if runtime else _direct_api_enabled()
+    selected = runtime if runtime is not None else _harness_settings()["runtime"]
+    direct = _unified_model_runtime(selected)
     if direct:
         env = read_settings(ENV_FILE)
         primary = f"direct-api/{env.get('EASEL_DIRECT_API_MODEL', '')}"
@@ -1443,8 +1454,10 @@ def _model_channels(runtime: str | None = None) -> dict:
     ok_key = _is_set(env.get("OPENAI_API_KEY"))
     if direct:
         chat_rows.append({
-            "slot": "direct-api", "order": 1, "name": "本地 / 内网 API 直连",
-            "sub": "独立直连配置", "type": "openai",
+            "slot": "direct-api", "order": 1,
+            "name": "统一模型配置" if selected == "deepseek" else "本地 / 内网 API 直连",
+            "sub": "同步到 DeepSeek Harness" if selected == "deepseek" else "独立直连配置",
+            "type": "openai",
             "model": env.get("EASEL_DIRECT_API_MODEL", "").strip(),
             "baseUrl": env.get("EASEL_DIRECT_API_BASE_URL", "").strip(),
             "keyMasked": _mask_key(env.get("EASEL_DIRECT_API_KEY", "")),
@@ -1535,7 +1548,7 @@ def _model_channels(runtime: str | None = None) -> dict:
     except Exception:  # noqa: BLE001
         pass
     return {"channels": channels, "primary": primary,
-            "transport": "api" if direct else runtime or "api"}
+            "transport": "api" if selected == "api" else selected}
 
 
 class HarnessSettingsRequest(BaseModel):
@@ -1810,8 +1823,8 @@ async def api_settings_proxy_save(req: ProxyRequest):
 @app.get("/api/settings/models")
 async def api_settings_models(runtime: str | None = None):
     """模型通道：chat / transcribe（含可编辑的原值；key 只回脱敏）。"""
-    if runtime is not None and runtime != "api":
-        raise HTTPException(400, "仅聊天模式有 API 供应商配置")
+    if runtime is not None and runtime not in ("api", "deepseek"):
+        raise HTTPException(400, "仅聊天模式或 DeepSeek Harness 支持统一 API 供应商配置")
     if runtime is None:
         return await asyncio.to_thread(_model_channels)
     return await asyncio.to_thread(_model_channels, runtime)
@@ -1890,9 +1903,10 @@ class ModelSaveRequest(BaseModel):
 async def api_settings_models_save(req: ModelSaveRequest):
     """保存模型通道：.env 就地更新（key 留空=不改）；媒体通道写 provider 配置。"""
     ch0 = (req.channel or "").strip()
-    if ch0 == "chat" and _harness_settings()["runtime"] != "api":
+    runtime = _harness_settings()["runtime"]
+    if ch0 == "chat" and not _unified_model_runtime(runtime):
         raise HTTPException(409, "当前底座使用原生认证；模型覆盖请在 Agent 底座设置中保存")
-    direct = _direct_api_enabled()
+    direct = _unified_model_runtime(runtime)
     if direct and ch0 == "chat" and any(row.slot != "direct-api" for row in req.rows):
         raise HTTPException(400, "API 直连模式请使用独立的 API 直连通道")
     if any(row.slot == "direct-api" for row in req.rows) and not (direct and ch0 == "chat"):
@@ -1999,7 +2013,13 @@ async def api_settings_models_save(req: ModelSaveRequest):
         _write_env_direct(updates)
     note = ''
     if is_chat and direct:
-        note = "API 直连配置已保存，下一轮生效"
+        from easel.dsh_model import sync_patch
+        try:
+            sync_patch(PROJECT_ROOT, read_settings(ENV_FILE), outputs=OUTPUTS_DIR)
+        except OSError:
+            pass
+        note = ("统一模型配置已保存，并已同步到 DeepSeek Harness（下一轮生效）"
+                if runtime == "deepseek" else "API 直连配置已保存，下一轮生效")
     resp = {"ok": True, "note": note}
     resp.update(_model_channels())
     return resp
@@ -2046,7 +2066,7 @@ async def api_models_available(req: ModelsFetchRequest):
     slot = (req.slot or "").strip()
     # 草稿没填 key 时，回落到该槽位已存的值（只在内存里用，不回显、不记日志）。
     if not key and slot:
-        _env = read_settings(ENV_FILE) if _direct_api_enabled() else _read_env()
+        _env = read_settings(ENV_FILE) if _unified_model_runtime() else _read_env()
         _bk, _kk = _FETCH_KEY_BY_SLOT.get(slot, ("", ""))
         _b, _k = _env.get(_bk, ""), _env.get(_kk, "")
         key = (_k or "").strip()
@@ -2075,7 +2095,7 @@ async def api_models_available(req: ModelsFetchRequest):
             return None
 
     handlers = [_NoRedirect]
-    if slot == "direct-api" and _direct_api_enabled() and base == read_settings(ENV_FILE).get("EASEL_DIRECT_API_BASE_URL", "").strip().rstrip("/"):
+    if slot == "direct-api" and _unified_model_runtime() and base == read_settings(ENV_FILE).get("EASEL_DIRECT_API_BASE_URL", "").strip().rstrip("/"):
         handlers.append(urllib.request.ProxyHandler({}))
     _opener = urllib.request.build_opener(*handlers)
 
@@ -2108,9 +2128,9 @@ async def api_models_available(req: ModelsFetchRequest):
 async def api_models_selftest(req: SelftestRequest):
     """真自测：对已配置的 OpenAI 兼容通道发 GET {base}/models 并计耗时。"""
     channel = (req.channel or "all").strip()
-    if channel in ("chat", "all") and _harness_settings()["runtime"] != "api":
+    if channel in ("chat", "all") and not _unified_model_runtime():
         raise HTTPException(409, "此底座使用原生模型配置，请新建对话或运行 easel ping 验证")
-    direct = _direct_api_enabled()
+    direct = _unified_model_runtime()
     env = read_settings(ENV_FILE) if direct else _read_env()
     # (base, key, 是否为 Anthropic Messages 协议, slot)。协议决定鉴权头与路径：
     # Anthropic 是 x-api-key + /v1/models，OpenAI 兼容是 Bearer + /models。

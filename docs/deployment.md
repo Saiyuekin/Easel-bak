@@ -28,7 +28,8 @@ bash scripts/deploy.sh install --dir /opt/Easel --port 7860
 > 也可以用仓库自带的一键安装脚本 `bash setup.sh` 只安装应用（不注册服务），再执行
 > `bash scripts/deploy.sh install-service` 补装 systemd 服务。
 
-安装完成后请配置模型与密钥（在 `dsh` 中：`dsh web` → 设置 → 模型，或参考
+安装完成后请配置模型与密钥（在 Web「设置 → 模型配置 → 对话与脚本」填写统一模型配置，
+会自动同步到 DeepSeek Harness；也可用 `dsh web` → 设置 → 模型，或参考
 [agent-harnesses](agent-harnesses.md)），以及自动化任务的通知 webhook（项目 `.env` 中设置
 `EASEL_NOTIFY_WEBHOOK`，见 [automation](automation.md)）。
 

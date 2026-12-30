@@ -293,7 +293,7 @@ export default function HarnessSettings({ onChange, onSelect, previewRequest, on
             );
           })()}
           {selected?.installable && <p className="desc">安装/更新均在后台执行 npm 全局命令（默认 latest，可用 EASEL_DSH_VERSION 固定 dsh 版本），完成后自动刷新状态；卸载前请确认当前底座不是该引擎。</p>}
-          {runtime === 'deepseek' && <p className="desc">DeepSeek Harness 通过标准 ACP（dsh --profile acp）驱动。模型与 API Key 在 dsh 自身的设置（dsh web → 设置 → 模型）中配置，改动即时生效、无需重启 Easel。</p>}
+          {runtime === 'deepseek' && <p className="desc">DeepSeek Harness 通过标准 ACP（dsh --profile acp）驱动。推荐直接在「模型配置 → 对话与脚本」填写统一模型配置，保存后自动生成 dsh 覆盖层（--patch）并传给 dsh；留空则沿用 dsh 原生设置（dsh web → 设置 → 模型）。改动下一轮对话生效，无需重启 Easel。</p>}
           {runtime === 'hermes' && <p className="desc">Hermes 使用独立的 easel profile；请按安装提示创建并配置它。Easel 不复制默认 profile 的配置或凭证。</p>}
           {selected && !selected.installed && !selected.installable && (
             <p className="desc" role="status">未检测到 {selected.label}。请确认 CLI 已安装在运行 Web 的服务器账户下，并检查启动 PATH；
@@ -324,9 +324,10 @@ export default function HarnessSettings({ onChange, onSelect, previewRequest, on
               <input id="harness-model" className="mock" value={model} disabled={busy || settings?.locked} maxLength={240}
                 onChange={(event) => { setModel(event.target.value); setEffort(''); }}
                 placeholder={runtime === 'codex' ? '留空使用 Codex 原生配置'
-                  : runtime === 'deepseek' ? '留空使用 dsh 原生默认模型'
+                  : runtime === 'deepseek' ? '留空使用统一模型 / dsh 原生默认模型'
                   : runtime === 'hermes' ? '留空使用 Hermes 原生配置' : 'provider/model；留空使用原生配置'} />
               <p className="desc">可从原生 CLI 列表选择，也可手动填写；留空沿用原生默认模型，不修改其它底座的供应商配置。
+                {runtime === 'deepseek' ? ' 填写后将作为模型覆盖写入生成的 dsh 覆盖层。' : ''}
                 模型是否可用仍取决于当前账号、供应商和原生 CLI 支持。</p>
               {modelNote && <p className="desc" role="status">{modelNote}</p>}
             </div>
@@ -380,7 +381,7 @@ export default function HarnessSettings({ onChange, onSelect, previewRequest, on
           <p className="desc">认证由原生 CLI 管理，Easel 不迁移密钥。未自动批准的额外权限需在对话中确认；
             OpenCode / 通用 ACP 使用其原生权限策略，不是 Codex 沙箱。</p>
           {!selected?.installed && <p className="desc"><code>{selected?.install_hint}</code></p>}
-          {runtime === 'deepseek' && <p className="desc">认证由 dsh 原生管理（Easel 不迁移密钥）：安装后在终端运行 dsh web，在设置 → 模型中保存 DeepSeek API Key；换 Key 或换模型对 Easel 下一轮对话即时生效。</p>}
+          {runtime === 'deepseek' && <p className="desc">统一模型配置保存后会自动同步给 dsh（Key 只通过启动环境变量传递，不写入 dsh 配置文件）；未填写统一模型时沿用 dsh 原生设置（dsh web → 设置 → 模型）。换 Key 或换模型对下一轮对话即时生效。</p>}
           {runtime === 'hermes' && <p className="desc">Easel 固定使用 Hermes 的独立 easel profile；认证仍由 Hermes 管理。请先创建并配置该 profile，再把 Easel 技能同步到它的 HERMES_HOME。</p>}
           <p className="desc">{runtime === 'codex'
             ? '登录后可点击「测试连接」确认模型可用，再保存底座并新建对话。'

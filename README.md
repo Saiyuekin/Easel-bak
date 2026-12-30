@@ -230,7 +230,7 @@ Windows 安装器会优先通过 `winget` 自动安装缺失的 Python 3.10+、N
 4. 安装 Python、Web、媒体和浏览器发布依赖，构建 React Web 工作台并安装 Chromium。Python 依赖与前端构建失败会停止；Chromium 下载失败只降级提示（浏览器登录/发布不可用）。
 5. 将执行引擎初始化为 DeepSeek Harness；已保存的引擎选择不会被覆盖。
 
-**执行引擎的模型与 API Key 在 dsh 中配置，安装器不在终端询问。** 装完运行 `dsh web`，在「设置 → 模型」的 DeepSeek 卡片粘贴 API Key 保存即可（也支持任意 OpenAI 兼容网关）；Key 与模型的改动对 Easel 下一轮对话即时生效，无需重启。随后 `easel web` 新建对话即可使用。仅聊天模式（`bash setup.sh --api`）则在 Web「设置 → 模型配置」中填写直连 API。
+**模型只配一次：安装器不在终端询问模型/Key。** 运行 `easel web`，在「设置 → 模型配置 → 对话与脚本」填写统一模型配置（根地址、模型与 Key，支持任意 OpenAI 兼容网关；仅聊天模式与 DeepSeek Harness 共用），保存后 Easel 会自动生成 dsh 模型覆盖并传给 `dsh --profile acp`（Key 只经环境变量传递，不写入 dsh 配置文件），下一轮对话即时生效、无需重启。留空则沿用 dsh 原生设置（`dsh web` → 设置 → 模型）。
 
 安装器全程非交互（只有「是否创建 `.venv`」一问，非交互环境下按默认值），适合 CI 与自动化。非致命问题（FFmpeg、Chromium、gateway 启动、模型未配置等）会收集起来在结尾汇总，并写入 `outputs/_install/last-install.json` 供 `easel doctor` 复述，安装本身仍以 0 退出。若希望这些问题直接让安装失败，设 `EASEL_SETUP_STRICT=1`。
 
@@ -300,9 +300,11 @@ EASEL_LLM_BASE_URL=https://你的服务地址/v1
 CLAUDE_MODEL=你的模型名
 ```
 
-执行引擎的模型与供应商在 dsh 自身设置中管理（支持 DeepSeek 官方 API 及任意
-OpenAI 兼容 / Anthropic Messages 网关）；Easel 不写入、不复制这些凭证。
-思考参数等模型能力开关由 dsh 的 provider 配置决定，Easel 不做二次声明。
+在 Web「设置 → 模型配置 → 对话与脚本」填写一次统一模型配置（`EASEL_DIRECT_API_*`，支持
+DeepSeek 官方 API 及任意 OpenAI 兼容网关），仅聊天模式与 DeepSeek Harness 共用；保存时
+Easel 会自动生成 `outputs/_harness/dsh-model.patch.yml` 覆盖层并通过 `--patch` 传给 dsh，
+Key 仅通过环境变量传入。未填写时沿用 dsh 原生设置（`dsh web` → 设置 → 模型），Easel 不写入、
+不复制 dsh 的原生凭证。思考参数等模型能力开关仍由 dsh provider 配置或原生设置决定。
 
 `.env.example` 还列出了视频、音乐、语音等可选模型配置。只需要配置实际使用的能力，也可以在 Web
 工作台的“技能库”中填写；没有配置的媒体 Skill 不会影响聊天、策划和文本创作。常见可选项包括：
@@ -364,7 +366,7 @@ Easel/
 └── docs/                     能力规范、能力地图与架构文档
 ```
 
-Web 默认运行在 `7860`。执行引擎（DeepSeek Harness）没有常驻网关：每个会话由 Easel 按需启动 `dsh --profile acp` 子进程并复用，不占用固定端口。dsh 自身的配置与凭证存放在 `$DSH_HOME`，与 Easel 互不干扰。
+Web 默认运行在 `7860`。执行引擎（DeepSeek Harness）没有常驻网关：每个会话由 Easel 按需启动 `dsh --profile acp` 子进程并复用，不占用固定端口。统一模型配置保存在项目 `.env`，会以 `--patch` 覆盖层同步给 dsh；dsh 自身的原生配置与凭证存放在 `$DSH_HOME`，Easel 不修改这些文件。
 
 也可在「设置 → Agent 底座」选择 Hermes Agent。手动安装 Hermes 并启用 ACP：`hermes pm install --extra acp`；先用 `hermes profile list` 检查 `easel` profile，若不存在再运行 `hermes profile create easel --no-skills`，随后用 `hermes --profile easel setup` 配置。已有同名 profile 时先确认用途和状态，不要覆盖或删除。Easel 通过 Hermes CLI 选择该 profile，模型凭证仍由 Hermes 管理，不会复制默认 profile 或 Easel `.env` 中的模型凭证。profile 隔离 Hermes 自身配置和会话，不是操作系统沙箱；工具仍以运行 Easel 的账户权限访问文件。运行 `python -m easel.commands.hermes_skills` 可将缺失的内置技能目录复制到该 profile；脚本会通过 Hermes CLI 解析准确路径，且已有同名技能会原样保留。详见[Agent 底座配置](docs/agent-harnesses.md)。
 

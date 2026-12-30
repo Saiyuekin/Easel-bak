@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from easel.harnesses import describe, store
+from easel.harnesses.acp import ACPAdapter
 from easel.harnesses.base import HarnessError, RunRequest
 from easel.harnesses.commands import deepseek_command
 from easel.harnesses.deepseek import DeepSeekAdapter
@@ -239,3 +240,68 @@ def test_availability_is_false_when_dsh_is_missing(monkeypatch):
     monkeypatch.setattr(deepseek, "deepseek_command", missing)
     assert deepseek.available() is False
 
+
+
+def _capture_acp_run(monkeypatch):
+    captured = []
+
+    async def fake_run(self, request, emit, ask, bind):
+        captured.append(request)
+
+    monkeypatch.setattr(ACPAdapter, "run", fake_run)
+    return captured
+
+
+def test_deepseek_run_injects_unified_model_patch_and_env_key(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    outputs = tmp_path / "outputs"
+    (project / ".env").write_text(
+        "EASEL_DIRECT_API_BASE_URL=https://gateway.example/v1\n"
+        "EASEL_DIRECT_API_MODEL=deepseek-chat\n"
+        "EASEL_DIRECT_API_KEY=sk-unified-secret\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("easel.harnesses.deepseek.deepseek_command",
+                        lambda: ("/fake/dsh", "--profile", "acp"))
+    captured = _capture_acp_run(monkeypatch)
+    env = {"EASEL_ROOT": str(project), "EASEL_OUTPUTS_DIR": str(outputs),
+           "OPENAI_API_KEY": "must-not-pass"}
+    request = RunRequest("hello", project, env, model="override-model")
+
+    asyncio.run(DeepSeekAdapter().run(request, lambda *_: None,
+                                      _reject_questions, lambda _value: None))
+
+    sent = captured[0]
+    patch = outputs / "_harness" / "dsh-model.patch.yml"
+    assert sent.command == ("/fake/dsh", "--profile", "acp", "--patch", str(patch))
+    assert sent.model == ""  # the overlay already selects the model
+    assert sent.env["EASEL_DSH_MODEL_API_KEY"] == "sk-unified-secret"
+    assert "OPENAI_API_KEY" not in sent.env
+    text = patch.read_text(encoding="utf-8")
+    assert "gateway.example/v1" in text and "override-model" in text
+    assert "sk-unified-secret" not in text
+
+
+def test_deepseek_run_without_unified_config_uses_native_config(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    outputs = tmp_path / "outputs"
+    stale = outputs / "_harness" / "dsh-model.patch.yml"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("stale", encoding="utf-8")
+    monkeypatch.setattr("easel.harnesses.deepseek.deepseek_command",
+                        lambda: ("/fake/dsh", "--profile", "acp"))
+    captured = _capture_acp_run(monkeypatch)
+    request = RunRequest("hello", project, {"EASEL_ROOT": str(project),
+                                            "EASEL_OUTPUTS_DIR": str(outputs)},
+                         model="native-model")
+
+    asyncio.run(DeepSeekAdapter().run(request, lambda *_: None,
+                                      _reject_questions, lambda _value: None))
+
+    sent = captured[0]
+    assert sent.command == ("/fake/dsh", "--profile", "acp")
+    assert sent.model == "native-model"
+    assert "EASEL_DSH_MODEL_API_KEY" not in sent.env
+    assert not stale.exists()

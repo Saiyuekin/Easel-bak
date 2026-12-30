@@ -1083,7 +1083,7 @@ export default function App() {
       {settingsOpen && (
         <SettingsPanel
           banner={needModelSetup
-            ? '还没有配置模型 —— 填一个 API Key 才能开始对话。保存后会自动同步配置并重启网关。'
+            ? '还没有配置模型 —— 填一个 API Key 才能开始对话。保存后会自动同步配置并生效。'
             : ''}
           onClose={() => {
             setSettingsOpen(false);

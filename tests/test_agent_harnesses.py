@@ -72,8 +72,8 @@ def test_model_configuration_preview_does_not_switch_engine(sandbox, monkeypatch
     before = (web.OUTPUTS_DIR / "_harness" / "config.json").read_bytes()
     for runtime in ("api", "deepseek"):
         response = sandbox.get("/api/settings/models", params={"runtime": runtime})
-        assert response.status_code == (200 if runtime == "api" else 400)
-    assert captured == ["api"]
+        assert response.status_code == 200
+    assert captured == ["api", "deepseek"]
     assert sandbox.get("/api/settings/models?runtime=codex").status_code == 400
     assert (web.OUTPUTS_DIR / "_harness" / "config.json").read_bytes() == before
 
