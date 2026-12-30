@@ -11,6 +11,7 @@ import {
 } from '../lib/api';
 import type { EnvTool, ModelRow, SelftestResult, ProxySettings } from '../lib/api';
 import { IconSlidersHorizontal, IconPackage, IconEllipsis } from './settingsIcons';
+import DeployPanel from './DeployPanel';
 
 interface Props {
   onClose: () => void;
@@ -872,7 +873,9 @@ export default function SettingsPanel({ onClose, banner = '' }: Props) {
                       当前生效：{proxyCfg?.proxy || '（未配置，回退系统代理）'}
                     </div>
                   </div>
-                  <div className="stub-row"><span className="tag2">预留</span>通用设置（语言 / 更新 / 数据目录）<span className="future">按需加</span></div>
+                  <div style={{ borderTop: '1px solid var(--border)', marginTop: 14, paddingTop: 14 }}>
+                    <DeployPanel />
+                  </div>
                 </div>
               </section>
             )}

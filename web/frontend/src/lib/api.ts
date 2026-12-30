@@ -1247,4 +1247,86 @@ export function fetchAutomationRun(runId: string): Promise<AutomationRun> {
   return request(`/api/automation/runs/${encodeURIComponent(runId)}`);
 }
 
+// ═══ 部署运维（设置页「更新与运维」） ═══
+
+export interface DeployGitInfo {
+  branch: string;
+  commit: string;
+  short: string;
+  subject: string;
+  dirty: boolean;
+  ahead: number | null;
+  behind: number | null;
+  originKnown: boolean;
+  latestCommit: string;
+  latestShort: string;
+  latestSubject: string;
+  previousCommit: string;
+  checkedBranch?: string;
+}
+
+export interface DeploySystemdInfo {
+  available: boolean;
+  units: Record<string, { installed: boolean; active: string | null }>;
+}
+
+export interface DeployOp {
+  id: string;
+  action: 'update' | 'rollback' | 'restart' | string;
+  state: 'running' | 'restarting' | 'ok' | 'failed' | string;
+  started: number;
+  ended: number | null;
+  lines: string[];
+  error: string | null;
+  detail: string;
+  fromCommit: string;
+  toCommit: string;
+  branch: string;
+}
+
+export interface DeployStatusResponse {
+  git: DeployGitInfo;
+  systemd: DeploySystemdInfo;
+  defaultBranch: string;
+  op: DeployOp | null;
+  scheduler: { online: boolean };
+}
+
+export function fetchDeployStatus(): Promise<DeployStatusResponse> {
+  return request('/api/deploy/status');
+}
+
+export function checkDeployUpdate(branch?: string): Promise<DeployGitInfo> {
+  return request('/api/deploy/check', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ branch: branch || null }),
+  });
+}
+
+export function startDeployUpdate(branch?: string): Promise<{ ok: boolean; op: DeployOp }> {
+  return request('/api/deploy/update', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ branch: branch || null }),
+  });
+}
+
+export function startDeployRestart(): Promise<{ ok: boolean; op: DeployOp }> {
+  return request('/api/deploy/restart', { method: 'POST' });
+}
+
+export function startDeployRollback(commit?: string): Promise<{ ok: boolean; op: DeployOp }> {
+  return request('/api/deploy/rollback', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ commit: commit || null }),
+  });
+}
+
+export function fetchDeployOp(): Promise<{ op: DeployOp | null }> {
+  return request('/api/deploy/op');
+}
+
+export function fetchDeployLogs(lines = 200): Promise<{ available: boolean; lines: string[]; detail: string }> {
+  return request(`/api/deploy/logs?lines=${encodeURIComponent(String(lines))}`);
+}
+
 export { request };

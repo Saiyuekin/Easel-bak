@@ -65,6 +65,26 @@ bash scripts/deploy.sh update
   每次打开设置会查询 npm latest，有新版会显示「发现新版本」与「更新到 x.y.z」；
 - 这些都不需要重启 Web（安装完成后点「重新读取」即可）；**更新 Easel 自身代码**才需要重启 Web（`deploy.sh update` 已包含）。
 
+## 界面运维（设置 → 更多设置 → 更新与运维）
+
+Web 设置页的「更多设置」里提供与 `deploy.sh` 等价的运维面板：
+
+- **状态**：当前分支/提交与提交说明、工作区是否有未提交改动、落后远端提交数、上次可回滚提交；
+  `easel-web` / `easel-scheduler` 服务状态与自动化调度进程心跳；
+- **检查更新**（`POST /api/deploy/check`）：`git fetch origin <当前分支>` 并显示落后提交数；
+- **拉取最新并重启**（`POST /api/deploy/update`）：快进合并、`pyproject.toml` 变更时自动 `pip install -e .`、
+  触发 `systemctl --no-block restart` 重启调度器与 Web；页面会在 Web 重启期间自动重连并轮询操作结果；
+- **重启服务**（`POST /api/deploy/restart`）、**回滚上一版本**（`POST /api/deploy/rollback`，使用
+  `outputs/_deploy/previous_commit`）；
+- **查看日志**（`GET /api/deploy/logs`）：`journalctl -u easel-web -u easel-scheduler` 最近 200 行，支持实时刷新。
+
+权限说明：Web 服务以普通用户运行时，页面触发的 `systemctl restart` 通过
+`sudo -n /usr/bin/systemctl --no-block restart easel-web.service` 执行。`deploy.sh install-service`
+会自动写入 `/etc/sudoers.d/easel-deploy`，仅放行这两条重启命令（`visudo -cf` 校验后安装，权限 0440）。
+若是旧版本安装的服务（没有该 sudoers 规则），页面操作会提示缺少权限；重新执行
+`bash scripts/deploy.sh install-service` 即可补上，或继续使用命令行 `bash scripts/deploy.sh restart`。
+没有 systemd 的环境下页面仍可查看状态/检查更新/拉取代码，但重启需手动进行（页面会提示）。
+
 ## 三、Windows 本机更新
 
 ```powershell

@@ -176,6 +176,25 @@ WantedBy=multi-user.target
     run_priv systemctl daemon-reload
     run_priv systemctl enable "${WEB_SERVICE}.service" "${SCHEDULER_SERVICE}.service" >/dev/null
     run_priv systemctl restart "${WEB_SERVICE}.service" "${SCHEDULER_SERVICE}.service"
+
+    # 允许 Web 进程（服务用户）通过 sudo -n 重启 Easel 服务：设置页「更新与运维」的重启/更新按钮依赖此项。
+    local systemctl_path sudoers_tmp
+    systemctl_path="$(command -v systemctl || true)"
+    if [ -n "$systemctl_path" ]; then
+        sudoers_tmp="$(mktemp)"
+        cat > "$sudoers_tmp" <<EOF
+# Easel Web 更新/重启运维接口（deploy.sh install-service 生成）
+${service_user} ALL=(root) NOPASSWD: ${systemctl_path} --no-block restart ${WEB_SERVICE}.service, ${systemctl_path} --no-block restart ${SCHEDULER_SERVICE}.service
+EOF
+        if command -v visudo >/dev/null 2>&1 && run_priv visudo -cf "$sudoers_tmp" >/dev/null 2>&1; then
+            run_priv install -m 440 "$sudoers_tmp" /etc/sudoers.d/easel-deploy
+            ok "已配置 sudoers：允许服务用户重启 Easel 服务"
+        else
+            warn "未能校验/安装 sudoers 规则；页面「重启/更新」可能因缺少 sudo 权限失败（可手动执行 bash scripts/deploy.sh restart）"
+        fi
+        rm -f "$sudoers_tmp"
+    fi
+
     ok "systemd 服务已安装并启动：${WEB_SERVICE} / ${SCHEDULER_SERVICE}（用户 ${service_user}，端口 ${port}）"
     health_check "$port"
 }

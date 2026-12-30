@@ -5048,6 +5048,93 @@ async def api_automation_run_detail(run_id: str):
     return item
 
 
+# ═══════════════════════════════════════════════════════════════════════
+# 部署运维（设置页「更新与运维」：状态 / 检查更新 / 拉取并重启 / 回滚 / 日志）
+# ═══════════════════════════════════════════════════════════════════════
+
+
+class DeployCheckRequest(BaseModel):
+    branch: str | None = Field(default=None, max_length=80)
+
+
+class DeployRollbackRequest(BaseModel):
+    commit: str | None = Field(default=None, max_length=80)
+
+
+@app.get("/api/deploy/status")
+async def api_deploy_status():
+    from easel import deploy_ops
+
+    def collect() -> dict:
+        data = deploy_ops.deploy_status(PROJECT_ROOT)
+        try:
+            state = _automation_store().scheduler_status()
+            heartbeat = state.get("heartbeat_at")
+            online = bool(heartbeat and time.time() - float(heartbeat) < 90)
+        except Exception:  # noqa: BLE001
+            online = False
+        data["scheduler"] = {"online": online}
+        return data
+
+    return await asyncio.to_thread(collect)
+
+
+@app.post("/api/deploy/check")
+async def api_deploy_check(req: DeployCheckRequest | None = None):
+    from easel import deploy_ops
+    branch = req.branch if req is not None else None
+    try:
+        return await asyncio.to_thread(deploy_ops.check_update, PROJECT_ROOT, branch)
+    except deploy_ops.DeployError as error:
+        raise HTTPException(409, str(error))
+    except Exception as error:  # noqa: BLE001
+        raise HTTPException(500, f"{type(error).__name__}: {error}")
+
+
+@app.post("/api/deploy/update")
+async def api_deploy_update(req: DeployCheckRequest | None = None):
+    from easel import deploy_ops
+    branch = req.branch if req is not None else None
+    try:
+        op = await asyncio.to_thread(deploy_ops.start_operation, PROJECT_ROOT, "update", branch=branch)
+    except deploy_ops.DeployError as error:
+        raise HTTPException(409, str(error))
+    return {"ok": True, "op": op}
+
+
+@app.post("/api/deploy/restart")
+async def api_deploy_restart():
+    from easel import deploy_ops
+    try:
+        op = await asyncio.to_thread(deploy_ops.start_operation, PROJECT_ROOT, "restart")
+    except deploy_ops.DeployError as error:
+        raise HTTPException(409, str(error))
+    return {"ok": True, "op": op}
+
+
+@app.post("/api/deploy/rollback")
+async def api_deploy_rollback(req: DeployRollbackRequest | None = None):
+    from easel import deploy_ops
+    commit = req.commit if req is not None else None
+    try:
+        op = await asyncio.to_thread(deploy_ops.start_operation, PROJECT_ROOT, "rollback", commit=commit)
+    except deploy_ops.DeployError as error:
+        raise HTTPException(409, str(error))
+    return {"ok": True, "op": op}
+
+
+@app.get("/api/deploy/op")
+async def api_deploy_latest_op():
+    from easel import deploy_ops
+    return {"op": await asyncio.to_thread(deploy_ops.latest_op, PROJECT_ROOT)}
+
+
+@app.get("/api/deploy/logs")
+async def api_deploy_logs(lines: int = 200):
+    from easel import deploy_ops
+    return await asyncio.to_thread(deploy_ops.read_logs, lines)
+
+
 if __name__ == "__main__":
     import uvicorn
     from easel.runtime_env import web_environment

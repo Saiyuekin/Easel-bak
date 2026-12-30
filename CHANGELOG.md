@@ -29,6 +29,11 @@ All notable changes to Easel are documented in this file.
   pull, dependency refresh when needed, restart + health check), `rollback`,
   `status`, `logs`; documented in [docs/deployment.md](docs/deployment.md).
 
+- Added Web 「更新与运维」 panel in Settings → More (`/api/deploy/*`): repository
+  status, check for updates, fast-forward update + auto restart, rollback to the
+  previous commit, service restart and journal log viewer; `deploy.sh install-service`
+  now installs a scoped sudoers drop-in for restarting the two Easel services.
+
 ### Removed
 
 - Removed the OpenClaw engine entirely: gateway/session runtime, question bridge,
