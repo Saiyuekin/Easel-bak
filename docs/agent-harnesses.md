@@ -129,6 +129,14 @@ dsh --version
 查不到该版本时显式改用 `registry.npmjs.org`，不会把「包不存在」当作网络故障。
 版本可用 `EASEL_DSH_VERSION` 覆盖；dsh 处于 developer preview，升级前请回归验证。
 
+Web 启动自动补装：`easel web`（含直接启动 `web/app.py`）会在后台探测一次 dsh；若未安装且本机
+Node/npm 满足要求（Node ^24.22.3 或 >=26.13.1），自动执行 `npm install -g @deepseek-ai/dsh@<钉住版本>`
+（优先当前 npm 全局 prefix，不可写时落到 `~/.npm-global`，固定走 registry.npmjs.org），成功后将
+bin 目录加入当前进程 PATH，并在尚未保存底座选择时把执行引擎初始化为 `deepseek`（已有选择不变）。
+自动安装不阻塞 Web 启动，失败只写日志并在 1 小时内不重试；设 `EASEL_AUTO_INSTALL_DSH=0` 可关闭，
+`EASEL_DSH_VERSION` / `EASEL_DSH_REGISTRY` 可覆盖版本与源。安装完成后在设置页点「重新读取」即可
+选择 DeepSeek Harness。
+
 认证与模型全部由 dsh 原生管理：运行 `dsh web`，在「设置 → 模型」保存 DeepSeek API Key
 （密钥存储于 `$DSH_HOME/.credentials.yaml`，配置位于 `profiles/<profile>/cordis.patch.yml`，
 支持 DeepSeek 官方 API 及任意 OpenAI 兼容网关）。Easel 不写入、不复制、不迁移这些凭证。

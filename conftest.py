@@ -1,7 +1,12 @@
+import os
 import sys
 from pathlib import Path
 
 import pytest
+
+# Web startup probes/installs DeepSeek Harness (dsh) in the background; unit
+# tests must never invoke npm.
+os.environ.setdefault("EASEL_AUTO_INSTALL_DSH", "0")
 
 
 @pytest.fixture(autouse=True)

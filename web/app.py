@@ -361,6 +361,11 @@ async def _lifespan(_app: FastAPI):
         print("⚠ 前端未构建：web/frontend/dist/index.html 缺失，Web 将回退旧版静态页面（功能不完整）。"
               "请运行 bash setup.sh 或 cd web/frontend && npm ci && npm run build 后重启 Easel。",
               file=sys.stderr, flush=True)
+    try:
+        from easel.harnesses.autoinstall import start_background_auto_install
+        start_background_auto_install(PROJECT_ROOT)
+    except Exception:  # noqa: BLE001 — auto-install is best effort, never block startup
+        pass
     _HARNESS_LOOP = asyncio.get_running_loop()
     yield
     tasks = list(_HARNESS_TASKS)
