@@ -24,6 +24,8 @@ import threading
 import time
 from pathlib import Path
 
+from easel.paths import outputs_dir
+
 DSH_PACKAGE = "@deepseek-ai/dsh"
 OFFICIAL_REGISTRY = "https://registry.npmjs.org"
 DISABLED_VALUES = {"0", "false", "no", "off", "disable", "disabled"}
@@ -234,7 +236,7 @@ def auto_install(root: Path | None = None, log=None) -> str:
         if _ATTEMPTED:
             return _STATE.get("state", "skipped")
         _ATTEMPTED = True
-    state_dir = Path(root) / "outputs" / "_install" if root is not None else None
+    state_dir = outputs_dir(root) / "_install" if root is not None else None
     try:
         should, reason = should_auto_install(root, state_dir)
         if not should:

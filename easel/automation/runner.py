@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 from easel.harnesses.base import HarnessError, RunRequest
+from easel.paths import outputs_dir
 
 from . import notify, prompts
 from .store import AutomationStore, _timeout_for
@@ -45,6 +46,7 @@ def _build_env(root: Path) -> dict[str, str]:
     env = proxy_environment(env, "localhost,127.0.0.1,10.*", env_file=root / ".env")
     env["EASEL_ROOT"] = str(root)
     env["EASEL_PUBLISH_MODE"] = "manual"  # background runs never auto-publish
+    env["EASEL_OUTPUTS_DIR"] = str(outputs_dir(root, env))
     return env
 
 
@@ -52,7 +54,7 @@ def _resolve_engine(root: Path, env: dict[str, str]) -> tuple[str, str]:
     from easel.harnesses import settings as harness_settings
 
     try:
-        config = harness_settings.settings(root / "outputs", env)
+        config = harness_settings.settings(outputs_dir(root, env), env)
         runtime = config["runtime"]
         model = config["models"].get(runtime, "")
     except HarnessError:
@@ -92,12 +94,12 @@ def run_run(run_id: str, root: Path | str = PROJECT_ROOT,
             store: AutomationStore | None = None, log=None) -> str:
     """Execute one run row end-to-end and persist its outcome; returns final status."""
     root = Path(root)
-    store = store or AutomationStore(root / "outputs" / "_automation" / "automation.db")
+    store = store or AutomationStore(outputs_dir(root) / "_automation" / "automation.db")
     run = store.get_run(run_id)
     if run is None:
         raise ValueError(f"未知运行记录：{run_id}")
     task = store.get_task(run["task_id"])
-    run_dir = root / "outputs" / "_automation" / "runs" / run_id
+    run_dir = outputs_dir(root) / "_automation" / "runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     log_path = run_dir / "run.log"
     log_lines: list[str] = []

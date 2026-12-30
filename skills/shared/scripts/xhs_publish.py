@@ -42,6 +42,7 @@ import login_state  # noqa: E402
 import login_qr
 import login_transport
 import content_guard  # noqa: E402  出站内容安全闸门
+import output_paths  # noqa: E402
 
 # --------------------------------------------------------------------------- #
 # 选择器集中维护（小红书改版时单点更新）。REF = xiaohongshu-mcp 对应源。
@@ -90,7 +91,7 @@ SELECTORS = {
 
 PROFILE_NAME = "XiaohongshuProfile"
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_QR_OUT = PROJECT_ROOT / "outputs" / "_login" / "xhs-login-qrcode.png"
+DEFAULT_QR_OUT = output_paths.OUTPUTS_DIR / "_login" / "xhs-login-qrcode.png"
 
 # Chromium 启动性能参数（提速冷启动；勿禁用图片——二维码是图片）
 LAUNCH_ARGS = [
@@ -926,7 +927,7 @@ def _diag_after_publish(page) -> str:
     shot = ""
     if os.environ.get("EASEL_PUBLISH_DEBUG"):
         try:
-            out = PROJECT_ROOT / "outputs" / "_login" / "xhs-publish-fail.png"
+            out = output_paths.OUTPUTS_DIR / "_login" / "xhs-publish-fail.png"
             out.parent.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(out))
             shot = f"（调试截图见 {out}）"

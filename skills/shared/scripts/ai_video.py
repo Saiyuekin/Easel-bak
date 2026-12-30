@@ -736,8 +736,7 @@ def cmd_probe_dialogue(args: argparse.Namespace) -> int:
     if not cap.get("native_audio"):
         return _finish(False, {"skipped": "no_native_audio", "note": "该 provider/model 未声明原生音频，无法生成对白"})
 
-    outdir = Path("outputs/_probe")
-    outdir.mkdir(parents=True, exist_ok=True)
+    outdir = validate_output_path("outputs/_probe", allow_system=True, create_parent=True)
     clip = outdir / f"probe_{provider}_{(model or 'default').replace('/', '_').replace(':', '_')}.mp4"
     scene = (getattr(args, "scene", None) or "").strip()
     if scene:

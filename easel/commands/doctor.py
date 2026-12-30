@@ -141,7 +141,8 @@ def cmd_doctor(_args) -> int:
     all_ok = True
     settings = read_settings(PROJECT_ROOT / ".env")
     from easel import harnesses
-    runtime = harnesses.settings(PROJECT_ROOT / "outputs", settings)["runtime"]
+    from easel.paths import outputs_dir
+    runtime = harnesses.settings(outputs_dir(PROJECT_ROOT), settings)["runtime"]
     direct = runtime == "api"
     print("  对话模式：" + ("API 直连" if direct else runtime))
     if not direct:

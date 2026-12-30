@@ -29,7 +29,10 @@ import re
 import sys
 from pathlib import Path
 
-DEFAULT_ROOT = "outputs"
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "shared" / "scripts"))
+import output_paths  # noqa: E402
+
+DEFAULT_ROOT = str(output_paths.OUTPUTS_DIR)
 
 # ── 目录树模板（scaffold 时按需 seed，已存在不覆盖，保护未提交/已写内容）──
 _TEMPLATES: dict[str, str] = {

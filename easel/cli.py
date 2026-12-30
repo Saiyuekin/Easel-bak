@@ -28,6 +28,7 @@ from easel.direct_api import (DirectAPIError, SYSTEM_PROMPT, history_path,
                               read_settings, stream_chat)
 from easel.timeouts import TIMEOUT_CHAT
 from easel import harnesses
+from easel.paths import outputs_dir
 from easel.harnesses.base import HarnessError
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -43,6 +44,7 @@ def _proxy_env() -> dict[str, str]:
                             "localhost,127.0.0.1,*.xiaohongshu.com,*.devops.xiaohongshu.com,10.*",
                             env_file=PROJECT_ROOT / ".env")
     env.setdefault("EASEL_ROOT", str(PROJECT_ROOT))
+    env.setdefault("EASEL_OUTPUTS_DIR", str(outputs_dir(PROJECT_ROOT)))
     return env
 
 CYAN = "\033[0;36m"
@@ -103,7 +105,7 @@ def cmd_chat(_args) -> int:
     session_key = f"easel-{time.strftime('%m%d-%H%M%S')}"
 
     settings = read_settings()
-    runtime = harnesses.settings(PROJECT_ROOT / "outputs", settings)["runtime"]
+    runtime = harnesses.settings(outputs_dir(PROJECT_ROOT), settings)["runtime"]
     if runtime != "api":
         print(f"  Agent 底座：{runtime}（/exit 退出）")
         print(f"  {DIM}会话: {session_key}{NC}")
@@ -140,7 +142,7 @@ def cmd_chat(_args) -> int:
         async def reply(message):
             async for kind, text in stream_chat(
                     read_settings(), message, system=system,
-                    history_file=history_path(PROJECT_ROOT / "outputs" / "_sessions", session_key),
+                    history_file=history_path(outputs_dir(PROJECT_ROOT) / "_sessions", session_key),
                     timeout=TIMEOUT_CHAT):
                 if kind == "token":
                     print(text, end="", flush=True)
@@ -244,7 +246,7 @@ class _SchedulerSidecar:
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
         self._thread: threading.Thread | None = None
-        self._log_path = PROJECT_ROOT / "outputs" / "_automation" / "scheduler-sidecar.log"
+        self._log_path = outputs_dir(PROJECT_ROOT) / "_automation" / "scheduler-sidecar.log"
 
     def start(self) -> None:
         try:
@@ -348,7 +350,7 @@ def cmd_automation(args) -> int:
     from easel.automation.store import AutomationStore
 
     action = getattr(args, "action", "")
-    store = AutomationStore(PROJECT_ROOT / "outputs" / "_automation" / "automation.db")
+    store = AutomationStore(outputs_dir(PROJECT_ROOT) / "_automation" / "automation.db")
     if action == "list":
         tasks = store.list_tasks()
         if not tasks:

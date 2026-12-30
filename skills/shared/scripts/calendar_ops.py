@@ -31,6 +31,9 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import output_paths  # noqa: E402
+
 def _find_root() -> Path:
     """定位项目根：优先 EASEL_ROOT env，否则向上找含 outputs/setup.sh 的目录。
     兼容两种布局——项目 skills/shared/scripts/（根在 parents[3]）与 OpenClaw workspace
@@ -47,7 +50,7 @@ def _find_root() -> Path:
 
 
 PROJECT_ROOT = _find_root()
-DEFAULT_DATA = PROJECT_ROOT / "outputs" / "_schedule.json"
+DEFAULT_DATA = output_paths.OUTPUTS_DIR / "_schedule.json"
 CST = timezone(timedelta(hours=8))
 
 CONTENT_STATUSES = {"idea", "draft", "scheduled", "published"}

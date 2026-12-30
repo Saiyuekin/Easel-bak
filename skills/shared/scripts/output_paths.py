@@ -12,16 +12,45 @@ def _discover_root() -> Path:
     configured = os.environ.get("EASEL_ROOT", "").strip()
     if configured:
         return Path(configured).expanduser().resolve()
-    for parent in (Path(__file__).resolve().parent, *Path(__file__).resolve().parents):
+    here = Path(__file__).resolve()
+    for parent in (here.parent, *here.parents):
         outputs = parent / "outputs"
         if outputs.exists():
             # The OpenClaw workspace exposes outputs as a symlink to the project.
             return outputs.resolve().parent
+        if (parent / "setup.sh").is_file() and (parent / "easel").is_dir():
+            return parent
     raise RuntimeError("找不到 Easel 项目根；请设置 EASEL_ROOT")
 
 
 PROJECT_ROOT = _discover_root()
-OUTPUTS_DIR = PROJECT_ROOT / "outputs"
+
+
+def _dotenv_setting(name: str) -> str:
+    try:
+        for line in (PROJECT_ROOT / ".env").read_text(encoding="utf-8-sig").splitlines():
+            key, separator, raw = line.strip().partition("=")
+            if separator and key.strip() == name:
+                return raw.strip().strip("\"'")
+    except OSError:
+        pass
+    return ""
+
+
+def _outputs_dir() -> Path:
+    configured = os.environ.get("EASEL_OUTPUTS_DIR", "").strip() or _dotenv_setting("EASEL_OUTPUTS_DIR")
+    if configured:
+        candidate = Path(configured).expanduser()
+        return (candidate if candidate.is_absolute() else PROJECT_ROOT / candidate).resolve()
+    data = os.environ.get("EASEL_DATA_DIR", "").strip() or _dotenv_setting("EASEL_DATA_DIR")
+    if data:
+        candidate = Path(data).expanduser()
+        base = (candidate if candidate.is_absolute() else PROJECT_ROOT / candidate).resolve()
+        return base / "outputs"
+    return PROJECT_ROOT / "outputs"
+
+
+OUTPUTS_DIR = _outputs_dir()
 GENERIC_PROJECT_NAMES = {
     "output", "outputs", "result", "results", "temp", "tmp", "test", "demo",
     "xhs", "douyin", "video", "audio", "image", "images", "project", "untitled",
@@ -47,8 +76,13 @@ def validate_output_path(
     must opt in and may only use the registered underscore-prefixed locations.
     """
     raw = Path(value).expanduser()
-    resolved = raw.resolve() if raw.is_absolute() else (PROJECT_ROOT / raw).resolve()
     root = OUTPUTS_DIR.resolve()
+    if raw.is_absolute():
+        resolved = raw.resolve()
+    elif raw.parts and raw.parts[0] == "outputs":
+        resolved = (OUTPUTS_DIR / Path(*raw.parts[1:])).resolve() if len(raw.parts) > 1 else root
+    else:
+        resolved = (PROJECT_ROOT / raw).resolve()
     try:
         rel = resolved.relative_to(root)
     except ValueError as exc:

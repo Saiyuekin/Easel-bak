@@ -44,6 +44,7 @@ import login_transport
 import content_guard  # noqa: E402  出站内容安全闸门
 import platform_readback  # noqa: E402  发布读回对账（快手已接入，注册表见 _READBACK_VERIFIERS）
 import human_pace  # noqa: E402  人类节奏（提交前双停顿；EASEL_PACE_SKIP=1 跳过）
+import output_paths  # noqa: E402
 
 # ── 平台配置注册表 ────────────────────────────────────────────────────
 # 每个步骤：{"action": goto|upload|fill|click|wait|press|waitfor, "selector"?, "value"?}
@@ -1003,7 +1004,12 @@ def _run_browser(a, headed: bool, do_publish: bool) -> int:
                         # 截图到指定路径（相对工作目录）
                         import pathlib as _pl
                         _cwd = _pl.Path.cwd()
-                        _sp = _cwd / val if val else _cwd / "outputs/_login/debug-screenshot.png"
+                        if val:
+                            _v = Path(val)
+                            _sp = (_v if _v.is_absolute() else
+                                   (output_paths.OUTPUTS_DIR.joinpath(*_v.parts[1:]) if _v.parts and _v.parts[0] == "outputs" else _cwd / _v))
+                        else:
+                            _sp = output_paths.OUTPUTS_DIR / "_login" / "debug-screenshot.png"
                         _sp.parent.mkdir(parents=True, exist_ok=True)
                         page.screenshot(path=str(_sp))
                     elif act == "js_eval":
@@ -1078,7 +1084,7 @@ def _run_browser(a, headed: bool, do_publish: bool) -> int:
                                            snapshot_ids=snapshot_ids)
                 if verdict.outcome != "verified":
                     try:  # 失败留现场，供排错
-                        fp = Path(__file__).resolve().parents[3] / "outputs" / "_login" / f"{a.platform}-publish-fail.png"
+                        fp = output_paths.OUTPUTS_DIR / "_login" / f"{a.platform}-publish-fail.png"
                         fp.parent.mkdir(parents=True, exist_ok=True)
                         page.screenshot(path=str(fp))
                     except Exception:
@@ -1095,7 +1101,7 @@ def _run_browser(a, headed: bool, do_publish: bool) -> int:
             elif chk:
                 if not ui_ok:
                     try:  # 仅失败时截图，供排错（正常成功不截）
-                        fp = Path(__file__).resolve().parents[3] / "outputs" / "_login" / f"{a.platform}-publish-fail.png"
+                        fp = output_paths.OUTPUTS_DIR / "_login" / f"{a.platform}-publish-fail.png"
                         fp.parent.mkdir(parents=True, exist_ok=True)
                         page.screenshot(path=str(fp))
                     except Exception:
@@ -1145,7 +1151,7 @@ def _run_browser(a, headed: bool, do_publish: bool) -> int:
         except PWTimeout as e:
             # 超时（常见：选择器失效 / 上传转码慢）——截图 + dump 当前可见输入控件，便于精修选择器
             try:
-                fp = Path(__file__).resolve().parents[3] / "outputs" / "_login" / f"{a.platform}-publish-fail.png"
+                fp = output_paths.OUTPUTS_DIR / "_login" / f"{a.platform}-publish-fail.png"
                 fp.parent.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=str(fp))
                 print(f"    失败截图：{fp}", file=sys.stderr)
@@ -1732,7 +1738,7 @@ def cmd_login_qr(a) -> int:
         _die(f"未知平台：{a.platform}（支持：{', '.join(PLATFORMS)}）")
     profile = _profile_dir(a.platform, a.profile_base)
     profile.mkdir(parents=True, exist_ok=True)
-    root = Path(__file__).resolve().parents[3] / "outputs" / "_login"
+    root = output_paths.OUTPUTS_DIR / "_login"
     qr_out = Path(a.qr_out).expanduser() if a.qr_out else root / f"{a.platform}.png"
     sf = a.status_file or str(root / f"{a.platform}.json")
     timeout_s = a.timeout or 180

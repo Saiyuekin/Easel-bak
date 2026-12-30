@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
+from easel.paths import outputs_dir
 from easel.persona import load_profile_text
 
 PLATFORM_LABELS = {
@@ -119,6 +120,7 @@ def _header(task: dict, run_dir: Path, now: datetime) -> str:
 def build_prompt(task: dict, root: Path, run_dir: Path, now: datetime) -> str:
     """Build the full prompt for one automation run of ``task``."""
     config = task.get("config") if isinstance(task.get("config"), dict) else {}
+    outputs = outputs_dir(root)
     kind = task.get("kind", "custom")
     meta = KINDS.get(kind, KINDS["custom"])
     header = _header(task, run_dir, now)
@@ -176,7 +178,7 @@ def build_prompt(task: dict, root: Path, run_dir: Path, now: datetime) -> str:
 
 目标平台：{platforms}
 
-请评估项目 `{root}/outputs` 下最近的写作类产物（草稿/文章 .md/.txt，最多挑选 5 篇最新的，
+请评估项目 `{outputs}` 下最近的写作类产物（草稿/文章 .md/.txt，最多挑选 5 篇最新的，
 跳过 `_automation` 目录本身与系统/配置类 JSON）：
 
 1. 每篇按 `skills/builtin/skill-post-scorer/SKILL.md`（可用 `scripts/score.py`）给出互动潜力评分；
@@ -192,9 +194,9 @@ def build_prompt(task: dict, root: Path, run_dir: Path, now: datetime) -> str:
 
 请只读检查以下数据并汇总待办与异常：
 
-- `{root}/outputs/_schedule.json`：内容日历/排期（status: idea / draft / scheduled / published）
-- `{root}/outputs/_ideas.json`：选题库（若存在）
-- `{root}/outputs/_automation/runs/`：最近的自动化运行目录（若存在，可看每个 run 的 report.md）
+- `{outputs}/_schedule.json`：内容日历/排期（status: idea / draft / scheduled / published）
+- `{outputs}/_ideas.json`：选题库（若存在）
+- `{outputs}/_automation/runs/`：最近的自动化运行目录（若存在，可看每个 run 的 report.md）
 
 请找出：已排期但已经过期仍未发布的条目、长期停留在 idea/draft 的条目、最近失败的选题或任务，
 按优先级列出「待处理事项 + 建议动作 + 涉及文件路径」，写入 `{run_dir}/report.md`。
@@ -214,7 +216,7 @@ def build_prompt(task: dict, root: Path, run_dir: Path, now: datetime) -> str:
 （日期、平台、选题/切入角度、内容形式、发布目的/目标），写入 `{run_dir}/report.md`；
 同时可写 `{run_dir}/plan.json`（数组，字段：date/platform/title/angle/format/goal）。
 
-不要直接修改 `{root}/outputs/_schedule.json`，等待用户在页面上确认采纳。
+不要直接修改 `{outputs}/_schedule.json`，等待用户在页面上确认采纳。
 """
     else:
         instruction = str(task.get("prompt") or "").strip() or "（未填写自定义说明，请根据任务名称执行。）"

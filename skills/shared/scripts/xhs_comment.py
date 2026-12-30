@@ -21,6 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import content_guard  # noqa: E402  出站内容安全闸门
+import output_paths  # noqa: E402
 
 PROFILE_NAME = "XiaohongshuProfile"
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -150,7 +151,7 @@ def _shot(page, name: str) -> None:
     if not _debug_on():
         return
     try:
-        out = PROJECT_ROOT / "outputs" / "_login" / f"comment-{name}.png"
+        out = output_paths.OUTPUTS_DIR / "_login" / f"comment-{name}.png"
         out.parent.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=str(out))
     except Exception:
@@ -567,7 +568,7 @@ def cmd_notes(a) -> int:
             _shot(page, "notes")
             if _debug_on():
                 try:
-                    (PROJECT_ROOT / "outputs" / "_login" / "comment-notes-dom.html").write_text(
+                    (output_paths.OUTPUTS_DIR / "_login" / "comment-notes-dom.html").write_text(
                         page.content(), encoding="utf-8")
                 except Exception:
                     pass

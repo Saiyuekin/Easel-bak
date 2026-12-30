@@ -36,8 +36,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "shared" / "scripts"))
 import ai_video  # noqa: E402
+import output_paths  # noqa: E402
 
-DEFAULT_ROOT = "outputs"
+DEFAULT_ROOT = str(output_paths.OUTPUTS_DIR)
 _KIND_PREFIX = {"character": "C", "scene": "S", "prop": "P"}
 
 _SERIES_BIBLE = """# 剧集圣经（series bible）

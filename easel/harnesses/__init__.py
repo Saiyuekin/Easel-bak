@@ -7,6 +7,8 @@ from pathlib import Path
 from .acp import ACPAdapter, OpenCodeAdapter
 from .hermes import HermesAdapter
 from .deepseek import DeepSeekAdapter
+from easel.paths import outputs_dir
+
 from .base import Descriptor, HarnessError, RunRequest
 from .codex import CodexAdapter
 from .commands import acp_command, base_command
@@ -54,7 +56,7 @@ async def console_turn(prompt: str, root: Path, env: dict, native_id="", *,
                        timeout=1800, interactive=True, on_bind=None) -> tuple[str, str]:
     from easel.remotion_env import environment
     env = environment(root, env)
-    config = settings(root / "outputs", env)
+    config = settings(outputs_dir(root, env), env)
     runtime = config["runtime"]
     full_text = []
     identifiers = [native_id]

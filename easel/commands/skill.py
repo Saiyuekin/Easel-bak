@@ -85,7 +85,8 @@ def cmd_skill(args) -> int:
     from easel.harnesses.base import HarnessError
     import asyncio
     settings = read_settings()
-    runtime = harnesses.settings(PROJECT_ROOT / "outputs", settings)["runtime"]
+    from easel.paths import outputs_dir
+    runtime = harnesses.settings(outputs_dir(PROJECT_ROOT), settings)["runtime"]
     if runtime == "api":
         print("[easel] API 直连支持聊天；SKILL 执行需要具备本机工具的 Agent 运行时")
         return 1

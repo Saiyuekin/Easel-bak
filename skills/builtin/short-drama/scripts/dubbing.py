@@ -36,8 +36,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "shared" / "scripts"))
 import multivoice as mv  # noqa: E402  通用配音引擎
+import output_paths  # noqa: E402
 
-DEFAULT_ROOT = "outputs"
+DEFAULT_ROOT = str(output_paths.OUTPUTS_DIR)
 
 
 def _series_dir(root: str, series: str) -> Path:

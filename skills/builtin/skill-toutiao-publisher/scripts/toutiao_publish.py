@@ -827,7 +827,7 @@ def _read_display_name(page) -> str:
 
 def cmd_login(argv: list[str]) -> int:
     args = _login_parser().parse_args(argv)
-    root = PROJECT_ROOT / "outputs" / "_login"
+    root = output_paths.OUTPUTS_DIR / "_login"
     qr_out = _resolve(args.qr_out) if args.qr_out else (root / "toutiao.png")
     status_file = (Path(args.status_file).expanduser() if args.status_file
                    else (root / "toutiao.json"))

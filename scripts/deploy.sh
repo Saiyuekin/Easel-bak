@@ -88,6 +88,44 @@ PY
     fi
 }
 
+env_file_value() {
+    local root="$1" key="$2" line
+    [ -f "$root/.env" ] || return 0
+    line="$(grep -E "^${key}=" "$root/.env" | tail -1 || true)"
+    [ -n "$line" ] || return 0
+    line="${line#*=}"
+    line="${line%$'\r'}"
+    line="$(printf '%s' "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+    case "$line" in
+        \"*\") line="${line#\"}"; line="${line%\"}" ;;
+        \'*\') line="${line#\'}"; line="${line%\'}" ;;
+    esac
+    printf '%s' "$line"
+}
+
+outputs_dir() {
+    local root="$1" value=""
+    value="${EASEL_OUTPUTS_DIR:-}"
+    if [ -z "$value" ]; then value="$(env_file_value "$root" EASEL_OUTPUTS_DIR)"; fi
+    if [ -n "$value" ]; then
+        case "$value" in
+            /*) printf '%s' "$value" ;;
+            *) printf '%s/%s' "$root" "$value" ;;
+        esac
+        return 0
+    fi
+    value="${EASEL_DATA_DIR:-}"
+    if [ -z "$value" ]; then value="$(env_file_value "$root" EASEL_DATA_DIR)"; fi
+    if [ -n "$value" ]; then
+        case "$value" in
+            /*) printf '%s/outputs' "$value" ;;
+            *) printf '%s/%s/outputs' "$root" "$value" ;;
+        esac
+        return 0
+    fi
+    printf '%s/outputs' "$root"
+}
+
 detect_port() {
     local port="$DEFAULT_PORT" env_port unit_port
     if [ -f "$REPO_ROOT/.env" ]; then
@@ -301,8 +339,8 @@ cmd_update() {
     old="$(git rev-parse HEAD)"
     git merge --ff-only "origin/$branch" >/dev/null || die "无法快进更新（本地与 origin/$branch 有分叉）"
     new="$(git rev-parse HEAD)"
-    mkdir -p "$dir/outputs/_deploy"
-    printf '%s\n' "$old" > "$dir/outputs/_deploy/previous_commit"
+    mkdir -p "$(outputs_dir "$dir")/_deploy"
+    printf '%s\n' "$old" > "$(outputs_dir "$dir")/_deploy/previous_commit"
     if [ "$old" = "$new" ]; then
         info "代码已是最新：${new:0:9}"
     else
@@ -427,8 +465,8 @@ cmd_rollback() {
         die "工作区有未提交改动，已中止回滚（请先 git stash / 清理后再执行）"
     fi
     if [ -z "$target" ]; then
-        [ -f "$dir/outputs/_deploy/previous_commit" ] || die "没有可回滚的上一次提交记录（请指定 COMMIT）"
-        target="$(cat "$dir/outputs/_deploy/previous_commit")"
+        [ -f "$(outputs_dir "$dir")/_deploy/previous_commit" ] || die "没有可回滚的上一次提交记录（请指定 COMMIT）"
+        target="$(cat "$(outputs_dir "$dir")/_deploy/previous_commit")"
     fi
     git rev-parse --verify "$target^{commit}" >/dev/null 2>&1 || die "无效提交：$target"
     info "回滚代码到：$target"

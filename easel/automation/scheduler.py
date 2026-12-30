@@ -16,6 +16,8 @@ import threading
 import time
 from pathlib import Path
 
+from easel.paths import outputs_dir
+
 from .schedule import next_run_at
 from .store import AutomationStore
 
@@ -80,7 +82,7 @@ class InstanceLock:
 
 
 def _spawn_runner(run_id: str, root: Path) -> subprocess.Popen:
-    run_dir = root / "outputs" / "_automation" / "runs" / run_id
+    run_dir = outputs_dir(root) / "_automation" / "runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     spawn_log = run_dir / "scheduler-spawn.log"
     env = {**os.environ, "EASEL_ROOT": str(root)}
@@ -95,7 +97,7 @@ def tick(root: Path | str = PROJECT_ROOT, store: AutomationStore | None = None, 
          log=None) -> dict:
     """Run one scheduling pass. Safe to run alongside a daemon (SQLite claims serialize)."""
     root = Path(root)
-    store = store or AutomationStore(root / "outputs" / "_automation" / "automation.db")
+    store = store or AutomationStore(outputs_dir(root) / "_automation" / "automation.db")
     spawn = spawn or _spawn_runner
     moment = now or datetime.now()
     moment_ts = time.time() if now_ts is None else now_ts
@@ -164,12 +166,12 @@ def run_scheduler(root: Path | str = PROJECT_ROOT, tick_seconds: int = DEFAULT_T
         else:
             print(line, flush=True)
 
-    lock = InstanceLock(root / "outputs" / "_automation" / "scheduler.lock")
+    lock = InstanceLock(outputs_dir(root) / "_automation" / "scheduler.lock")
     if not lock.acquire():
         note("已有调度进程在运行，当前进程退出")
         return LOCK_EXIT_CODE
 
-    store = AutomationStore(root / "outputs" / "_automation" / "automation.db")
+    store = AutomationStore(outputs_dir(root) / "_automation" / "automation.db")
     stop = threading.Event()
 
     def handle(_signum, _frame):

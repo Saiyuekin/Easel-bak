@@ -28,6 +28,10 @@ import re
 import sys
 import tempfile
 from datetime import datetime, timedelta
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "shared" / "scripts"))
+import output_paths  # noqa: E402
 
 # ---- 平台 / 类型识别规则 ----------------------------------------------------
 PLATFORMS = ["xiaohongshu", "weibo", "douyin", "zhihu", "wechat", "x", "toutiao"]
@@ -459,7 +463,8 @@ def build_parser():
         prog="assets.py",
         description="Easel 素材管理：scan/search/archive/tag/list/report。",
     )
-    p.add_argument("--root", default="outputs", help="产物根目录（默认 outputs）")
+    p.add_argument("--root", default=str(output_paths.OUTPUTS_DIR),
+                   help="产物根目录（默认 outputs，可用 EASEL_OUTPUTS_DIR 配置）")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("scan", help="扫描并生成 / 更新索引")

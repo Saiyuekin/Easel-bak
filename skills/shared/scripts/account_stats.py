@@ -20,8 +20,11 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import output_paths  # noqa: E402
+
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-ANALYTICS_DIR = PROJECT_ROOT / "outputs" / "_analytics"
+ANALYTICS_DIR = output_paths.OUTPUTS_DIR / "_analytics"
 # 分层保留：近 KEEP_FULL_DAYS 天全部变化一条不丢；90~DAILY_DAYS 天每天≤1条；更老每周≤1条。
 # 既留住 日/周/月/年 对比所需的老基线，又让总量恒定在几百条(几十KB)、用多年不膨胀。
 KEEP_FULL_DAYS = 90

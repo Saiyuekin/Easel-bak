@@ -18,6 +18,8 @@ import time
 import uuid
 from pathlib import Path
 
+from easel.paths import outputs_dir
+
 WEB_SERVICE = "easel-web"
 SCHEDULER_SERVICE = "easel-scheduler"
 DEFAULT_BRANCH = "deepseek"
@@ -46,7 +48,7 @@ def _tail(result, limit: int = 300) -> str:
 
 
 def _ops_dir(root: Path) -> Path:
-    return Path(root) / "outputs" / "_deploy" / "ops"
+    return outputs_dir(root) / "_deploy" / "ops"
 
 
 def _write_op(root: Path, op: dict) -> None:
@@ -138,7 +140,7 @@ def git_info(root: Path) -> dict:
                     info["ahead"], info["behind"] = int(parts[0]), int(parts[1])
     except (OSError, subprocess.TimeoutExpired):
         pass
-    previous_file = root / "outputs" / "_deploy" / "previous_commit"
+    previous_file = outputs_dir(root) / "_deploy" / "previous_commit"
     try:
         if previous_file.is_file():
             info["previousCommit"] = previous_file.read_text(encoding="utf-8").strip()
@@ -258,7 +260,7 @@ def _write_previous(root: Path, commit: str) -> None:
     if not commit:
         return
     try:
-        directory = Path(root) / "outputs" / "_deploy"
+        directory = outputs_dir(root) / "_deploy"
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "previous_commit").write_text(commit + "\n", encoding="utf-8")
     except OSError:
@@ -267,7 +269,7 @@ def _write_previous(root: Path, commit: str) -> None:
 
 def _read_previous(root: Path) -> str:
     try:
-        value = (Path(root) / "outputs" / "_deploy" / "previous_commit").read_text(encoding="utf-8").strip()
+        value = (outputs_dir(root) / "_deploy" / "previous_commit").read_text(encoding="utf-8").strip()
     except OSError:
         return ""
     return value if re.fullmatch(r"[0-9a-fA-F]{7,64}", value) else ""

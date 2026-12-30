@@ -31,6 +31,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import output_paths  # noqa: E402
+
 # ── 常量 ──────────────────────────────────────────────────────────────
 # 默认外网代理（faster-whisper 首次从 HuggingFace 下模型时用）。
 # 环境里已设 https_proxy/http_proxy 则优先用环境变量，不覆盖。
@@ -61,7 +64,10 @@ def _require_input(path: str) -> Path:
 
 
 def _prep_out(path: str) -> Path:
-    p = Path(path).expanduser().resolve()
+    raw = Path(path).expanduser()
+    if not raw.is_absolute() and raw.parts and raw.parts[0] == "outputs":
+        raw = output_paths.OUTPUTS_DIR.joinpath(*raw.parts[1:])
+    p = raw.resolve()
     p.parent.mkdir(parents=True, exist_ok=True)
     return p
 

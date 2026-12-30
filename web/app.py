@@ -56,12 +56,13 @@ from easel.direct_api import (DirectAPIError, SYSTEM_PROMPT, api_config,
 from easel.chat_runs import DirectChatRun, durable_call
 from easel.run_store import RunConflict, RunStore, UnsupportedSchema
 from easel import harnesses
+from easel.paths import outputs_dir
 from easel.harnesses import store as harness_store
 from easel.harnesses.base import HarnessError, RunRequest
 
 PROFILES_DIR = PROJECT_ROOT / "profiles"
 SKILLS_DIR = PROJECT_ROOT / "skills"
-OUTPUTS_DIR = PROJECT_ROOT / "outputs"
+OUTPUTS_DIR = outputs_dir(PROJECT_ROOT)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 REACT_DIR = Path(__file__).resolve().parent / "frontend" / "dist"
@@ -604,6 +605,7 @@ def _proxy_env() -> dict[str, str]:
                             'localhost,127.0.0.1,10.*,*.xiaohongshu.com,*.devops.xiaohongshu.com,*.douyin.com,*.kuaishou.com,*.zhihu.com,*.bilibili.com,*.weixin.qq.com,*.qq.com',
                             env_file=ENV_FILE)
     env.setdefault('EASEL_ROOT', str(PROJECT_ROOT))
+    env['EASEL_OUTPUTS_DIR'] = str(OUTPUTS_DIR)
     return remotion_env.environment(PROJECT_ROOT, env)
 
 
@@ -1108,7 +1110,7 @@ async def api_settings_bootstrap():
 
     warnings: list[dict] = []
     try:
-        rep = PROJECT_ROOT / 'outputs' / '_install' / 'last-install.json'
+        rep = OUTPUTS_DIR / '_install' / 'last-install.json'
         if rep.is_file():
             warnings = json.loads(rep.read_text(encoding='utf-8')).get('warnings') or []
     except Exception:  # noqa: BLE001

@@ -17,9 +17,10 @@ def cmd_ping(_args) -> int:
     settings = read_settings()
     from pathlib import Path
     from easel import harnesses
+    from easel.paths import outputs_dir
     from easel.harnesses.base import HarnessError
     root = Path(__file__).resolve().parents[2]
-    runtime = harnesses.settings(root / "outputs", settings)["runtime"]
+    runtime = harnesses.settings(outputs_dir(root, settings), settings)["runtime"]
     if runtime != "api":
         try:
             asyncio.run(asyncio.wait_for(

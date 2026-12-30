@@ -93,7 +93,7 @@ Web 设置页的「更多设置」里提供与 `deploy.sh` 等价的运维面板
 |---|---|---|---|
 | 程序代码 / 技能 / 前端构建 | 仓库根（`easel/`、`web/`、`skills/builtin/`、`web/frontend/dist/` 等） | ✅ 跟踪 | `update`/`rollback` 只改这些 |
 | 模型与通知配置、密钥 | 项目根 `.env` | 忽略 | `git pull`/`reset` 不改；systemd 通过 `EnvironmentFile` 注入 |
-| 内容产物、会话、登录状态、图标、发布记录、日历/选题、自动化任务库 | `outputs/**`（`outputs/_login`、`outputs/_sessions`、`outputs/_automation/automation.db`、`outputs/_schedule.json`、`outputs/_ideas.json` 等） | 忽略 | 更新/回滚完全保留 |
+| 内容产物、会话、登录状态、图标、发布记录、日历/选题、自动化任务库 | `outputs/**`（默认 `<项目根>/outputs`，可用 `EASEL_OUTPUTS_DIR` / `EASEL_DATA_DIR` 改到仓库外，见下） | 忽略 | 更新/回滚完全保留 |
 | 用户账号画像 | `profiles/<画像>/`（仅 `_template/` 入库） | 忽略 | 更新/回滚保留 |
 | 热点数据源等本地配置 | `config/trend-sources.json`、`config/trend-collectors/` | 忽略 | 保留 |
 | 第三方凭证写在技能目录下的文件 | 如 `skills/builtin/skill-wechat-publisher/wechat-publisher.yaml`、`cookies.json` | 被 `.gitignore` 忽略 | 即使路径在 `skills/` 下也不会被更新覆盖 |
@@ -119,6 +119,31 @@ git pull origin deepseek
 ```
 然后重启 `easel web` / `.venv\Scripts\easel.exe web` 即可（`.venv\Scripts\easel.exe web` 默认也会自动启动 sidecar 调度器）。
 全新安装用仓库根目录的 `setup.ps1`（一键安装依赖、dsh、前端、Chromium 等），再手动启动 `easel web`。
+
+### 自定义 outputs 目录（仓库外数据目录）
+
+默认 `outputs/` 位于项目根（例如 `/root/easel/outputs`）。可将其单独放到仓库外的数据目录，例如 `/root/easel-data/outputs`：
+
+在项目 `.env`（或进程环境变量）中二选一：
+
+```dotenv
+EASEL_OUTPUTS_DIR=/root/easel-data/outputs
+# 或者只给数据根目录，Easel 使用 <EASEL_DATA_DIR>/outputs：
+# EASEL_DATA_DIR=/root/easel-data
+```
+
+- 支持绝对路径，或相对项目根的路径；优先级：`EASEL_OUTPUTS_DIR` > `EASEL_DATA_DIR` > 默认 `<项目根>/outputs`；
+- Web（`easel web`）、自动化调度/runner、CLI（`easel doctor/ping/skill`）、部署运维面板、以及技能脚本（统一经 `skills/shared/scripts/output_paths.py`）都读取同一配置；`.env` 会由 systemd `EnvironmentFile` 注入进程，命令行直接运行时也会读取项目 `.env`，Agent 子进程通过 `EASEL_OUTPUTS_DIR` 环境变量继承；
+- 首次使用先创建目录并授权给运行 Easel 的服务用户：
+
+  ```bash
+  sudo mkdir -p /root/easel-data/outputs
+  sudo chown -R <服务用户> /root/easel-data
+  ```
+
+- 迁移已有数据：停止服务后把原 `<项目根>/outputs/` 的内容移动到新目录（保留 `_automation/automation.db`、`_sessions/`、`_login/`、`_schedule.json` 等），配置变量后重启服务；
+- `outputs/` 本就不在 Git 中，移到仓库外后 `deploy.sh update`、回滚与界面「更新与运维」照常工作，不会触碰数据；
+- 注意浏览器登录态目录 `~/.easel-browser-profiles` 与 dsh 配置 `~/.dsh` 不在 `outputs/` 下，仍使用各自默认位置。
 
 ## 四、常用运维命令
 

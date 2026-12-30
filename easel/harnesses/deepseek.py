@@ -34,6 +34,7 @@ class DeepSeekAdapter(ACPAdapter):
             "EASEL_ROOT", "EASEL_AGENT_RUNTIME", "REMOTION_PROJECT",
             "EASEL_PUBLISH_MODE", "EASEL_CALENDAR_AUTORECORD",
             "EASEL_MAX_SKILLS_IN_PROMPT", "EASEL_MAX_SKILLS_PROMPT_CHARS",
+            "EASEL_OUTPUTS_DIR", "EASEL_DATA_DIR",
         }
         proxy_names = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"}
         safe = {}

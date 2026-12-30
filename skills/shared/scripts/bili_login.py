@@ -22,6 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import login_state  # noqa: E402
+import output_paths  # noqa: E402
 
 # TV 端 appkey/appsec（公开，biliup-rs 同款）——TV 登录才返回 token_info（app 刷新令牌），
 # 这正是 biliup cookie 文件需要的格式；web 端扫码只有网页 cookie、biliup 不完整认。
@@ -32,7 +33,7 @@ GEN_URL = "https://passport.bilibili.com/x/passport-tv-login/qrcode/auth_code"
 POLL_URL = "https://passport.bilibili.com/x/passport-tv-login/qrcode/poll"
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_QR_OUT = PROJECT_ROOT / "outputs" / "_login" / "bilibili.png"
+DEFAULT_QR_OUT = output_paths.OUTPUTS_DIR / "_login" / "bilibili.png"
 DEFAULT_COOKIE = PROJECT_ROOT / "cookies.json"
 
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from easel.paths import outputs_dir
+
 from .base import HarnessError, RunRequest
 
 
@@ -35,7 +37,7 @@ def harness_instructions(request: RunRequest) -> str:
         f"项目根绝对路径：{root}；先切换到该目录再运行项目脚本。"
         f"技能库：{root / 'skills' / 'builtin'}；共享脚本：{root / 'skills' / 'shared' / 'scripts'}。"
         "每个 SKILL.md 是流程规范，不要求使用原生 /skill 命令；先读取对应技能再执行。"
-        f"Python 优先使用 {python}；产物保存到 {root / 'outputs'}。"
+        f"Python 优先使用 {python}；产物保存到 {outputs_dir(root, request.env)}（环境变量 EASEL_OUTPUTS_DIR 指向同一目录）。"
         f"{video}"
         f"账号画像位于 {root / 'profiles'}；直接使用该实际路径，"
         "easel-profiles/ 仅在另有工作区链接时可用，不是项目根中的必需目录。"

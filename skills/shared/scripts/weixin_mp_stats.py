@@ -30,9 +30,10 @@ else:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import login_qr  # noqa: E402
 import login_state  # noqa: E402
+import output_paths  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-LOGIN_DIR = PROJECT_ROOT / "outputs" / "_login"
+LOGIN_DIR = output_paths.OUTPUTS_DIR / "_login"
 PROFILE_NAME = "WeixinMpProfile"
 MP_HOME = "https://mp.weixin.qq.com/"
 LAUNCH_ARGS = [
@@ -80,9 +81,9 @@ def resolve_content_image(src, html_path):
             return None
         if str(parts[0]).startswith(("_", ".")) or str(parts[0]).lower() in {"analytics", "wechat"}:
             return None
-        candidate = (PROJECT_ROOT / "outputs").joinpath(*parts).resolve()
+        candidate = output_paths.OUTPUTS_DIR.joinpath(*parts).resolve()
         try:
-            candidate.relative_to((PROJECT_ROOT / "outputs").resolve())
+            candidate.relative_to(output_paths.OUTPUTS_DIR.resolve())
         except ValueError:
             return None
         if candidate.suffix.lower() in _IMG_OK and candidate.is_file():
