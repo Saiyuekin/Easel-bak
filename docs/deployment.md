@@ -122,28 +122,58 @@ git pull origin deepseek
 
 ### 自定义 outputs 目录（仓库外数据目录）
 
-默认 `outputs/` 位于项目根（例如 `/root/easel/outputs`）。可将其单独放到仓库外的数据目录，例如 `/root/easel-data/outputs`：
-
-在项目 `.env`（或进程环境变量）中二选一：
+默认（未配置时）`outputs/` 位于 Easel 项目根下，即 `<Easel>/outputs`（例如 `/root/easel/outputs`）。
+可通过项目 `.env` 配置到仓库外的独立数据目录（`easel web`、CLI、自动化任务、技能脚本、部署运维统一生效）：
 
 ```dotenv
-EASEL_OUTPUTS_DIR=/root/easel-data/outputs
-# 或者只给数据根目录，Easel 使用 <EASEL_DATA_DIR>/outputs：
-# EASEL_DATA_DIR=/root/easel-data
+# 指定 outputs 目录（绝对路径，或相对 Easel 项目根的路径）
+EASEL_OUTPUTS_DIR=/srv/easel-data/outputs
+# 也可以只给数据根目录，Easel 使用 <EASEL_DATA_DIR>/outputs：
+# EASEL_DATA_DIR=/srv/easel-data
 ```
 
-- 支持绝对路径，或相对项目根的路径；优先级：`EASEL_OUTPUTS_DIR` > `EASEL_DATA_DIR` > 默认 `<项目根>/outputs`；
-- Web（`easel web`）、自动化调度/runner、CLI（`easel doctor/ping/skill`）、部署运维面板、以及技能脚本（统一经 `skills/shared/scripts/output_paths.py`）都读取同一配置；`.env` 会由 systemd `EnvironmentFile` 注入进程，命令行直接运行时也会读取项目 `.env`，Agent 子进程通过 `EASEL_OUTPUTS_DIR` 环境变量继承；
-- 首次使用先创建目录并授权给运行 Easel 的服务用户：
+- 优先级：`EASEL_OUTPUTS_DIR` > `EASEL_DATA_DIR` > 默认 `<Easel>/outputs`；`.env` 或进程环境变量均可，命令直接运行时也会读取项目 `.env`；
+- Web（`easel web`）、自动化调度/runner、CLI（`easel doctor/ping/skill`）、部署运维面板与技能脚本（`skills/shared/scripts/output_paths.py`）都读取同一配置；Agent 子进程通过 `EASEL_OUTPUTS_DIR` 继承；
 
-  ```bash
-  sudo mkdir -p /root/easel-data/outputs
-  sudo chown -R <服务用户> /root/easel-data
-  ```
+**权限与用户组（具体做法）**
 
-- 迁移已有数据：停止服务后把原 `<项目根>/outputs/` 的内容移动到新目录（保留 `_automation/automation.db`、`_sessions/`、`_login/`、`_schedule.json` 等），配置变量后重启服务；
+> ⚠️ 不建议放在 `/root` 下：`/root` 目录默认权限 `700`（只有 root 能进入），非 root 的服务用户即使拥有 `/root/easel-data` 也无法访问。
+> 推荐 `/srv/easel-data/outputs`、`/var/lib/easel/outputs` 或 `/home/<服务用户>/easel-data/outputs`。
+
+单用户部署（服务用户 `easel` 独占，最简单）：
+
+```bash
+sudo mkdir -p /srv/easel-data/outputs
+sudo chown -R easel:easel /srv/easel-data
+sudo chmod 750 /srv/easel-data /srv/easel-data/outputs
+# 目录内新建文件沿用默认 umask（022 → 644）；如需更严格可在 systemd 单元加 UMask=0027
+```
+
+多用户 / 共享用户组（例如运维、备份脚本需要同组读写）：
+
+```bash
+sudo groupadd --system easel
+sudo usermod -aG easel easel          # 把运行 Easel 的服务用户加入 easel 组
+sudo install -d -m 2775 -o easel -g easel /srv/easel-data/outputs   # 2xxx = setgid，子目录自动继承组
+sudo chgrp -R easel /srv/easel-data
+sudo find /srv/easel-data -type d -exec chmod 2775 {} +
+sudo find /srv/easel-data -type f -exec chmod 660 {} +
+# 修改附加组后需重启 easel-web / easel-scheduler 服务（systemd 重新加载用户组）
+```
+
+在项目 `.env` 写入配置并重启服务后验证：
+
+```bash
+# 以服务用户验证目录可写（应输出 ok）
+sudo -u easel test -w /srv/easel-data/outputs && echo ok
+# 验证配置解析结果（在项目根、使用项目 venv）
+.venv/bin/python -c "from easel.paths import outputs_dir; print(outputs_dir())"
+# 应输出 /srv/easel-data/outputs
+```
+
+- 迁移已有数据：停止服务后把原 `<Easel>/outputs/` 的内容移动到新目录（保留 `_automation/automation.db`、`_sessions/`、`_login/`、`_schedule.json` 等），再配置 `.env` 并启动；
 - `outputs/` 本就不在 Git 中，移到仓库外后 `deploy.sh update`、回滚与界面「更新与运维」照常工作，不会触碰数据；
-- 注意浏览器登录态目录 `~/.easel-browser-profiles` 与 dsh 配置 `~/.dsh` 不在 `outputs/` 下，仍使用各自默认位置。
+- 浏览器登录态目录 `~/.easel-browser-profiles` 与 dsh 配置 `~/.dsh` 不在 `outputs/` 下，仍使用各自默认位置。
 
 ## 四、常用运维命令
 
