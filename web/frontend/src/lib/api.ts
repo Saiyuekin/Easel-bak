@@ -79,13 +79,31 @@ export function saveHarnessSettings(runtime: string, model: string, sandbox: str
   });
 }
 
-/** 页面安装/卸载引擎 CLI（后台 npm 任务）；进度用 fetchEnvJob(jobId) 查询。 */
+/** 页面安装/更新/卸载引擎 CLI（后台 npm 任务）；进度用 fetchEnvJob(jobId) 查询。 */
 export function installHarness(runtime: string): Promise<{ jobId: string; id: string; action: string; state: string }> {
   return request(`/api/settings/harness/${encodeURIComponent(runtime)}/install`, { method: 'POST' });
 }
 
+export function updateHarness(runtime: string): Promise<{ jobId: string; id: string; action: string; state: string }> {
+  return request(`/api/settings/harness/${encodeURIComponent(runtime)}/update`, { method: 'POST' });
+}
+
 export function uninstallHarness(runtime: string): Promise<{ jobId: string; id: string; action: string; state: string }> {
   return request(`/api/settings/harness/${encodeURIComponent(runtime)}/uninstall`, { method: 'POST' });
+}
+
+export interface HarnessVersionInfo {
+  runtime: string;
+  package?: string;
+  installedVersion: string | null;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  error: string | null;
+}
+
+/** 各可安装底座：已安装版本 vs npm latest（后端有缓存，refresh=1 强制重新查询）。 */
+export function fetchHarnessVersions(refresh = false): Promise<{ versions: Record<string, HarnessVersionInfo> }> {
+  return request(`/api/settings/harness/versions${refresh ? '?refresh=1' : ''}`);
 }
 
 export interface CodexStatus {

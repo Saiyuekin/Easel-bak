@@ -102,7 +102,7 @@ def test_installs_pinned_dsh_and_updates_path(monkeypatch, tmp_path):
     logs = []
     assert autoinstall.auto_install(root=tmp_path, log=logs.append) == "installed"
     install_cmd = next(command for command in calls if len(command) > 1 and command[1] == "install")
-    assert install_cmd[:4] == ["/fake/npm", "install", "-g", "@deepseek-ai/dsh@0.4.0-rc.1"]
+    assert install_cmd[:4] == ["/fake/npm", "install", "-g", "@deepseek-ai/dsh@latest"]
     assert f"--prefix={prefix}" in install_cmd
     assert "--registry=https://registry.npmjs.org" in install_cmd
     bin_dir = str(prefix if os.name == "nt" else prefix / "bin")

@@ -226,7 +226,7 @@ Windows 安装器会优先通过 `winget` 自动安装缺失的 Python 3.10+、N
 
 1. 检查 Python、Python `venv`、Node.js 和 Git；FFmpeg 缺失时会尝试通过系统包管理器安装，装不上只会降级提示（视频/音频类技能不可用），不再中断安装。
 2. 询问是否创建或复用项目虚拟环境 `.venv/`；默认选择 `Y`。如果系统缺少 `venv`，会提示安装对应系统包（例如 Debian/Ubuntu 的 `python3-venv`）。
-3. 检查或安装 DeepSeek Harness CLI（dsh，钉住版本；npm 镜像缺包时自动回退官方源）。
+3. 检查或安装 DeepSeek Harness CLI（dsh，默认安装 npm 最新版本，可用 EASEL_DSH_VERSION 固定；npm 镜像缺包时自动回退官方源）。
 4. 安装 Python、Web、媒体和浏览器发布依赖，构建 React Web 工作台并安装 Chromium。Python 依赖与前端构建失败会停止；Chromium 下载失败只降级提示（浏览器登录/发布不可用）。
 5. 将执行引擎初始化为 DeepSeek Harness；已保存的引擎选择不会被覆盖。
 

@@ -1,42 +1,51 @@
-"""Install / uninstall harness CLIs from Easel Web settings.
+"""Install / update / uninstall harness CLIs from Easel Web settings.
 
 Wraps the global npm commands shown in each engine's install hint so users can
-install or remove an engine CLI from the settings page instead of a shell:
+install, update or remove an engine CLI from the settings page instead of a
+shell:
 
-    npm install -g @deepseek-ai/dsh@0.4.0-rc.1 --registry=https://registry.npmjs.org
-    npm install -g @opencode/cli
-    npm install -g @openai/codex
+    npm install -g @deepseek-ai/dsh@latest --registry=https://registry.npmjs.org
+    npm install -g @opencode/cli@latest
+    npm install -g @openai/codex@latest
+
+Installs and updates always target the npm ``latest`` dist-tag; setting
+``EASEL_DSH_VERSION`` pins an exact dsh version instead. Version checks read
+the installed manifest and the registry's ``latest`` dist-tag (cached).
 
 Only engines whose CLI is a global npm package are installable here; Hermes
 and the generic ACP slot keep their manual setup instructions.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
 import sys
+import time
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
 OFFICIAL_REGISTRY = "https://registry.npmjs.org"
 INSTALL_TIMEOUT = 600
 UNINSTALL_TIMEOUT = 120
+VERSION_CHECK_TIMEOUT = 10
+LATEST_TTL = 600
+LATEST_FAILURE_TTL = 60
 
 
 @dataclass(frozen=True)
 class PackageSpec:
     runtime: str
     package: str
-    default_version: str = ""
     version_env: str = ""
     registry: str = ""
 
 
 SPECS: dict[str, PackageSpec] = {
     "deepseek": PackageSpec("deepseek", "@deepseek-ai/dsh",
-                            default_version="0.4.0-rc.1", version_env="EASEL_DSH_VERSION",
-                            registry=OFFICIAL_REGISTRY),
+                            version_env="EASEL_DSH_VERSION", registry=OFFICIAL_REGISTRY),
     "opencode": PackageSpec("opencode", "@opencode/cli"),
     "codex": PackageSpec("codex", "@openai/codex"),
 }
@@ -196,11 +205,147 @@ def _runtime_installed(runtime: str) -> bool:
         return False
 
 
-def install_runtime(runtime: str, root: Path | None = None, log=None) -> bool:
-    """Install one engine CLI via npm; returns True when it is detected afterwards."""
+def _version_parts(value: str) -> tuple[tuple[int, int, int], list[str]] | None:
+    text = value.strip().lstrip("vV").split("+", 1)[0]
+    main, separator, pre = text.partition("-")
+    numbers = main.split(".")
+    if len(numbers) < 3:
+        return None
+    try:
+        core = (int(numbers[0]), int(numbers[1]), int(numbers[2]))
+    except ValueError:
+        return None
+    return core, pre.split(".") if separator and pre else []
+
+
+def compare_versions(left: str, right: str) -> int:
+    """Semver precedence: -1 / 0 / 1; unparsable values fall back to string order."""
+    parsed_left, parsed_right = _version_parts(left), _version_parts(right)
+    if parsed_left is None or parsed_right is None:
+        return (left > right) - (left < right)
+    core_a, pre_a = parsed_left
+    core_b, pre_b = parsed_right
+    if core_a != core_b:
+        return 1 if core_a > core_b else -1
+    if not pre_a and not pre_b:
+        return 0
+    if not pre_a:
+        return 1
+    if not pre_b:
+        return -1
+    for part_a, part_b in zip(pre_a, pre_b):
+        if part_a == part_b:
+            continue
+        if part_a.isdigit() and part_b.isdigit():
+            return 1 if int(part_a) > int(part_b) else -1
+        if part_a.isdigit() != part_b.isdigit():
+            return -1 if part_a.isdigit() else 1  # numeric identifiers have lower precedence
+        return 1 if part_a > part_b else -1
+    if len(pre_a) == len(pre_b):
+        return 0
+    return 1 if len(pre_a) > len(pre_b) else -1
+
+
+_LATEST_CACHE: dict[str, tuple[float, str | None, str | None]] = {}
+
+
+def _registry_url(spec: PackageSpec, root: Path | None) -> str:
+    registry = OFFICIAL_REGISTRY
+    if spec.registry:
+        registry = (_setting("EASEL_DSH_REGISTRY", root) if spec.runtime == "deepseek" else "") or spec.registry
+    return registry.rstrip("/")
+
+
+def latest_version(runtime: str, *, refresh: bool = False, root: Path | None = None) -> str | None:
+    """Latest published version from the registry's ``latest`` dist-tag (cached)."""
     spec = SPECS.get(runtime)
     if spec is None:
-        _log(f"✗ 该底座不支持页面安装：{runtime}", log)
+        return None
+    now = time.time()
+    cached = _LATEST_CACHE.get(runtime)
+    if not refresh and cached is not None:
+        ttl = LATEST_TTL if cached[1] else LATEST_FAILURE_TTL
+        if now - cached[0] < ttl:
+            if cached[2]:
+                raise RuntimeError(cached[2])
+            return cached[1]
+    url = f"{_registry_url(spec, root)}/{spec.package}/latest"
+    try:
+        request = urllib.request.Request(url, headers={
+            "Accept": "application/json", "User-Agent": "easel-harness-manager"})
+        with urllib.request.urlopen(request, timeout=VERSION_CHECK_TIMEOUT) as response:
+            data = json.loads(response.read().decode("utf-8", errors="replace"))
+        version = data.get("version") if isinstance(data, dict) else None
+        if not isinstance(version, str) or not version.strip():
+            raise ValueError("missing version")
+        version = version.strip()
+    except Exception as error:  # noqa: BLE001 — network/protocol failures are user-facing status
+        message = f"无法获取最新版本（{type(error).__name__}）"
+        _LATEST_CACHE[runtime] = (now, None, message)
+        raise RuntimeError(message) from error
+    _LATEST_CACHE[runtime] = (now, version, None)
+    return version
+
+
+def installed_version(runtime: str) -> str | None:
+    """Version from the installed npm package manifest, searching known prefixes."""
+    spec = SPECS.get(runtime)
+    if spec is None:
+        return None
+    candidates: list[Path] = []
+
+    def add(value: str | Path | None) -> None:
+        if value is None:
+            return
+        candidate = Path(value)
+        if candidate not in candidates:
+            candidates.append(candidate)
+
+    add(_prefix_from_executable(runtime))
+    npm = _find_npm()
+    if npm:
+        add(_npm_prefix(npm))
+    add(Path.home() / ".npm-global")
+    for prefix in candidates:
+        manifest = _package_dir(prefix, spec.package) / "package.json"
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        version = data.get("version") if isinstance(data, dict) else None
+        if isinstance(version, str) and version.strip():
+            return version.strip()
+    return None
+
+
+def version_status(runtime: str, *, refresh: bool = False,
+                   root: Path | None = None) -> dict:
+    """Installed vs latest published version for one installable engine."""
+    spec = SPECS.get(runtime)
+    if spec is None:
+        raise ValueError(f"unsupported runtime: {runtime}")
+    installed = installed_version(runtime)
+    try:
+        latest = latest_version(runtime, refresh=refresh, root=root)
+        error = None
+    except RuntimeError as exception:
+        latest, error = None, str(exception)
+    update_available = bool(installed and latest and compare_versions(latest, installed) > 0)
+    return {"runtime": runtime, "package": spec.package, "installedVersion": installed,
+            "latestVersion": latest, "updateAvailable": update_available, "error": error}
+
+
+def _install_target(spec: PackageSpec, root: Path | None) -> str:
+    """Default to the ``latest`` dist-tag; EASEL_DSH_VERSION pins an exact dsh version."""
+    version = (_setting(spec.version_env, root) if spec.version_env else "").strip()
+    return f"{spec.package}@{version}" if version else f"{spec.package}@latest"
+
+
+def _change_package(runtime: str, action: str, root: Path | None, log) -> bool:
+    verb = "更新" if action == "update" else "安装"
+    spec = SPECS.get(runtime)
+    if spec is None:
+        _log(f"✗ 该底座不支持页面{verb}：{runtime}", log)
         return False
     npm = _find_npm()
     if not npm:
@@ -210,31 +355,51 @@ def install_runtime(runtime: str, root: Path | None = None, log=None) -> bool:
     if not node_ok:
         _log(f"✗ {detail}", log)
         return False
-    version = (_setting(spec.version_env, root) if spec.version_env else "") or spec.default_version
-    target = f"{spec.package}@{version}" if version else spec.package
+    if action == "update" and not _runtime_installed(runtime):
+        _log(f"✗ 未检测到已安装的 {spec.package}，请先安装", log)
+        return False
+    target = _install_target(spec, root)
     registry = (_setting("EASEL_DSH_REGISTRY", root) if spec.registry else "") or spec.registry
     prefix = _install_prefix(npm)
     argv = [npm, "install", "-g", target, f"--prefix={prefix}",
             "--no-audit", "--no-fund", "--loglevel=warn"]
     if registry:
         argv.append(f"--registry={registry}")
-    _log(f"正在安装 {target} ...", log)
+    _log(f"正在{verb} {target} ...", log)
     try:
         result = subprocess.run(argv, capture_output=True, text=True,
                                 encoding="utf-8", errors="replace", timeout=INSTALL_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as error:
-        _log(f"✗ 安装失败：{type(error).__name__}", log)
+        _log(f"✗ {verb}失败：{type(error).__name__}", log)
         return False
     if result.returncode != 0:
         lines = [line.strip() for line in (result.stderr or result.stdout or "").splitlines() if line.strip()]
-        _log("✗ 安装失败：" + (" | ".join(lines[-2:]) or f"npm exit {result.returncode}"), log)
+        _log(f"✗ {verb}失败：" + (" | ".join(lines[-2:]) or f"npm exit {result.returncode}"), log)
         return False
     _prepend_path(str(_global_bin_dir(prefix)))
+    summary = next((line.strip() for line in reversed((result.stdout or "").splitlines()) if line.strip()), "")
+    if summary:
+        _log(summary[:200], log)
     if not _runtime_installed(runtime):
-        _log("⚠ 安装完成但未能检测到 CLI，请检查 PATH 后点击「重新读取」", log)
+        _log(f"⚠ {verb}完成但未能检测到 CLI，请检查 PATH 后点击「重新读取」", log)
         return False
-    _log(f"✓ {target} 安装完成，请点击「重新读取」后选择该底座", log)
+    if action == "update":
+        current = installed_version(runtime)
+        suffix = f"（当前版本 {current}）" if current else ""
+        _log(f"✓ {spec.package} 更新完成{suffix}，请刷新页面；新会话将使用新版本", log)
+    else:
+        _log(f"✓ {target} 安装完成，请点击「重新读取」后选择该底座", log)
     return True
+
+
+def install_runtime(runtime: str, root: Path | None = None, log=None) -> bool:
+    """Install the latest engine CLI via npm; returns True when it is detected afterwards."""
+    return _change_package(runtime, "install", root, log)
+
+
+def update_runtime(runtime: str, root: Path | None = None, log=None) -> bool:
+    """Update an installed engine CLI to the latest published version."""
+    return _change_package(runtime, "update", root, log)
 
 
 def uninstall_runtime(runtime: str, root: Path | None = None, log=None) -> bool:

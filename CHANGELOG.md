@@ -11,7 +11,7 @@ All notable changes to Easel are documented in this file.
   permission bridging, session resume via the ACP `session/resume` method and
   engine-neutral skill injection. Credentials and models stay in dsh itself
   (`dsh web` → Settings → Models) and hot-reload for Easel without restarts.
-- `bash setup.sh --dsh` / `./setup.ps1 -Dsh` install a pinned `@deepseek-ai/dsh`
+- `bash setup.sh --dsh` / `./setup.ps1 -Dsh` install the latest `@deepseek-ai/dsh`
   (npmmirror falls back to the official registry) and initialize new installs to
   the `deepseek` engine; `--api` keeps the chat-only mode.
 

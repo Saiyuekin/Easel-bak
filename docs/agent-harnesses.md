@@ -116,32 +116,34 @@ Windows 启动、API 直连、会话锁和登录修复。这次不整块合并�
 复用与 OpenCode / Hermes 相同的 ACP 适配层：会话进程池、权限确认桥、停止/超时回收与
 引擎无关的技能注入（`harness_instructions`，无需 workspace 同步）。
 
-安装（需 Node 24.22.3+ 或 26.13.1+，dsh 0.4.0-rc.1 engines）：
+安装（需 Node 24.22.3+ 或 26.13.1+）：
 
 ```bash
-npm install -g @deepseek-ai/dsh@0.4.0-rc.1
+npm install -g @deepseek-ai/dsh@latest --registry=https://registry.npmjs.org
 dsh --version
 ```
 
 安装器模式：`bash setup.sh --dsh`（Linux / macOS）或 `.\setup.ps1 -Dsh`（Windows），
-安装钉住版本的 dsh 并把新装环境的执行引擎初始化为 `deepseek`；已有保存的底座不受影响。
+默认安装 npm 最新版本的 dsh 并把新装环境的执行引擎初始化为 `deepseek`；已有保存的底座不受影响。
 国内镜像 `npmmirror` 尚未收录 `@deepseek-ai/dsh`，安装器会先探测所选 registry，
 查不到该版本时显式改用 `registry.npmjs.org`，不会把「包不存在」当作网络故障。
-版本可用 `EASEL_DSH_VERSION` 覆盖；dsh 处于 developer preview，升级前请回归验证。
+版本可用 `EASEL_DSH_VERSION` 显式固定；dsh 处于 developer preview，升级前请回归验证。
 
 Web 启动自动补装：`easel web`（含直接启动 `web/app.py`）会在后台探测一次 dsh；若未安装且本机
-Node/npm 满足要求（Node ^24.22.3 或 >=26.13.1），自动执行 `npm install -g @deepseek-ai/dsh@<钉住版本>`
+Node/npm 满足要求（Node ^24.22.3 或 >=26.13.1），自动执行 `npm install -g @deepseek-ai/dsh@latest`
 （优先当前 npm 全局 prefix，不可写时落到 `~/.npm-global`，固定走 registry.npmjs.org），成功后将
 bin 目录加入当前进程 PATH，并在尚未保存底座选择时把执行引擎初始化为 `deepseek`（已有选择不变）。
 自动安装不阻塞 Web 启动，失败只写日志并在 1 小时内不重试；设 `EASEL_AUTO_INSTALL_DSH=0` 可关闭，
 `EASEL_DSH_VERSION` / `EASEL_DSH_REGISTRY` 可覆盖版本与源。安装完成后在设置页点「重新读取」即可
 选择 DeepSeek Harness。
 
-设置页安装/卸载：在「设置 → Agent 底座」选中 DeepSeek Harness、OpenCode 或 Codex 时，可直接点击
-「安装 / 卸载」按钮；后台执行对应的 npm 全局命令（DeepSeek Harness 钉住 `@deepseek-ai/dsh@0.4.0-rc.1`
-并使用 `registry.npmjs.org`，OpenCode 为 `@opencode/cli`，Codex 为 `@openai/codex`），进度通过
-`/api/env/job/{jobId}` 查询，完成后状态自动刷新。正在作为当前底座使用的引擎不允许卸载（需先切换到
-其它引擎或仅聊天模式）；Hermes 与通用 ACP 仍按各自的安装提示手动配置。
+设置页安装/更新/卸载：在「设置 → Agent 底座」选中 DeepSeek Harness、OpenCode 或 Codex 时，可点击
+「安装」（默认 npm 最新版：`@deepseek-ai/dsh@latest` 固定走 `registry.npmjs.org`、`@opencode/cli@latest`、
+`@openai/codex@latest`）、「更新到 x.y.z」或「卸载」。版本区通过 `GET /api/settings/harness/versions`
+比较已安装版本与 npm `latest`（注册表结果缓存 10 分钟、失败缓存 60 秒），有更新时显示「发现新版本」；
+操作在后台线程执行并通过 `/api/env/job/{jobId}` 查询进度，完成后自动刷新。正在作为当前底座使用的
+引擎不允许卸载（需先切换到其它引擎或仅聊天模式）；Hermes 与通用 ACP 仍按各自的安装提示手动配置。
+dsh 版本仍可用 `EASEL_DSH_VERSION` 显式固定。
 
 认证与模型全部由 dsh 原生管理：运行 `dsh web`，在「设置 → 模型」保存 DeepSeek API Key
 （密钥存储于 `$DSH_HOME/.credentials.yaml`，配置位于 `profiles/<profile>/cordis.patch.yml`，
@@ -179,7 +181,7 @@ Codex 不必通过第三方 ACP 桥接，以免丢失原生流式事件和权限
 
 ## 安装与配置
 
-安装向导默认安装或复用 DeepSeek Harness（dsh，钉住版本，`EASEL_DSH_VERSION` 可覆盖），
+安装向导默认安装或复用 DeepSeek Harness（dsh，npm 最新版本，`EASEL_DSH_VERSION` 可固定版本），
 也可以在「是否安装或复用 DeepSeek Harness？」处输入 `n` 跳过，仅安装 Easel 与 Web
 （仅聊天模式）。无人值守安装可以显式选择：
 
@@ -207,8 +209,8 @@ npm install -g @opencode/cli
 opencode auth login
 npm install -g @openai/codex
 codex login
-npm install -g @deepseek-ai/dsh@0.4.0-rc.1
-dsh web   # 在「设置 → 模型」保存 DeepSeek API Key
+npm install -g @deepseek-ai/dsh@latest
+dash web   # 在「设置 → 模型」保存 DeepSeek API Key
 # Linux / macOS: official Hermes installer; Windows: use the official PowerShell installer
 curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash
 # Windows: https://hermes-agent.nousresearch.com/docs/getting-started/installation

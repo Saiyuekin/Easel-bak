@@ -5,12 +5,12 @@ Deployments that pull this branch without running ``setup.sh`` have no dsh, so
 the settings page reports "DeepSeek Harness（未安装 / 未配置）" and users are
 stuck with chat-only mode. When Easel Web starts, probe once in the background:
 if dsh is unavailable and the local Node/npm toolchain satisfies dsh's engine
-floor, install the pinned package into the npm global prefix (falling back to
-``~/.npm-global`` when the default prefix is not writable) and put its bin
-directory on this process's PATH.
+floor, install the latest package (npm ``latest`` dist-tag) into the npm global
+prefix (falling back to ``~/.npm-global`` when the default prefix is not
+writable) and put its bin directory on this process's PATH.
 
-Disable with ``EASEL_AUTO_INSTALL_DSH=0``. Override the pinned version with
-``EASEL_DSH_VERSION`` (same variable as setup.sh) and the registry with
+Disable with ``EASEL_AUTO_INSTALL_DSH=0``. Pin an exact version with
+``EASEL_DSH_VERSION`` (same variable as setup.sh) and change the registry with
 ``EASEL_DSH_REGISTRY``.
 """
 from __future__ import annotations
@@ -25,7 +25,6 @@ import time
 from pathlib import Path
 
 DSH_PACKAGE = "@deepseek-ai/dsh"
-DEFAULT_DSH_VERSION = "0.4.0-rc.1"
 OFFICIAL_REGISTRY = "https://registry.npmjs.org"
 DISABLED_VALUES = {"0", "false", "no", "off", "disable", "disabled"}
 INSTALL_TIMEOUT = 600
@@ -192,16 +191,17 @@ def should_auto_install(root: Path | None = None,
 
 
 def install(root: Path | None = None, log=None, state_dir: Path | None = None) -> bool:
-    """Install the pinned dsh package; returns True once dsh probes available."""
+    """Install the latest dsh package; returns True once dsh probes available."""
     npm = _find_npm()
     if not npm:
         return False
-    version = _setting("EASEL_DSH_VERSION", root) or DEFAULT_DSH_VERSION
+    version = _setting("EASEL_DSH_VERSION", root).strip()
+    target = f"{DSH_PACKAGE}@{version}" if version else f"{DSH_PACKAGE}@latest"
     registry = _setting("EASEL_DSH_REGISTRY", root) or OFFICIAL_REGISTRY
     prefix = _install_prefix(npm)
-    argv = [npm, "install", "-g", f"{DSH_PACKAGE}@{version}", f"--prefix={prefix}",
+    argv = [npm, "install", "-g", target, f"--prefix={prefix}",
             f"--registry={registry}", "--no-audit", "--no-fund", "--loglevel=warn"]
-    _log(f"正在自动安装 DeepSeek Harness（{DSH_PACKAGE}@{version}）...", log)
+    _log(f"正在自动安装 DeepSeek Harness（{target}）...", log)
     try:
         result = subprocess.run(argv, capture_output=True, text=True,
                                 encoding="utf-8", errors="replace", timeout=INSTALL_TIMEOUT)
@@ -220,7 +220,7 @@ def install(root: Path | None = None, log=None, state_dir: Path | None = None) -
         _log("⚠ DeepSeek Harness 已安装，但当前进程仍未解析到 dsh；请重启 Easel 或检查 PATH", log)
         _record_failure(state_dir)
         return False
-    _log(f"✓ DeepSeek Harness 已自动安装（{version}）；可在「设置 → Agent 底座」选择 DeepSeek Harness", log)
+    _log(f"✓ DeepSeek Harness 已自动安装（{target}）；可在「设置 → Agent 底座」选择 DeepSeek Harness", log)
     return True
 
 

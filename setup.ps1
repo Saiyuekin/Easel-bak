@@ -8,9 +8,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if ($SkipOpenClaw -and $Dsh) { throw '不能同时指定 -SkipOpenClaw 和 -Dsh。' }
-# DeepSeek Harness 版本钉住：dsh 处于 developer preview（官方预告 breaking changes），EASEL_DSH_VERSION 可显式覆盖。
+# DeepSeek Harness 默认安装 npm 最新版本；EASEL_DSH_VERSION 可显式固定版本。
 $Dsh = -not $SkipOpenClaw
-$script:DshVersion = if ($env:EASEL_DSH_VERSION) { $env:EASEL_DSH_VERSION } else { '0.4.0-rc.1' }
+$script:DshVersion = if ($env:EASEL_DSH_VERSION) { $env:EASEL_DSH_VERSION } else { 'latest' }
 # 默认安装 DeepSeek Harness（dsh）；-SkipOpenClaw 仅安装 Web（仅聊天模式）。
 $Root = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
 $Venv = Join-Path $Root '.venv'

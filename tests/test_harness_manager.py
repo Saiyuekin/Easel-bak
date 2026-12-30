@@ -28,7 +28,7 @@ def test_describe_reports_installable(monkeypatch):
     assert api["installed"] is True and api["installable"] is False
 
 
-def test_install_deepseek_wraps_pinned_npm_command(monkeypatch, tmp_path):
+def test_install_deepseek_defaults_to_latest_with_official_registry(monkeypatch, tmp_path):
     calls = []
     state = {"installed": False}
     monkeypatch.setattr(manager.shutil, "which",
@@ -50,7 +50,7 @@ def test_install_deepseek_wraps_pinned_npm_command(monkeypatch, tmp_path):
     logs = []
     assert manager.install_runtime("deepseek", root=tmp_path, log=logs.append) is True
     install_cmd = next(cmd for cmd in calls if cmd[1] == "install")
-    assert install_cmd[:4] == ["/npm", "install", "-g", "@deepseek-ai/dsh@0.4.0-rc.1"]
+    assert install_cmd[:4] == ["/npm", "install", "-g", "@deepseek-ai/dsh@latest"]
     assert f"--prefix={tmp_path}" in install_cmd
     assert "--registry=https://registry.npmjs.org" in install_cmd
     bin_dir = str(tmp_path if manager.os.name == "nt" else tmp_path / "bin")
@@ -58,7 +58,7 @@ def test_install_deepseek_wraps_pinned_npm_command(monkeypatch, tmp_path):
     assert any("安装完成" in line for line in logs)
 
 
-def test_install_opencode_uses_unpinned_package(monkeypatch, tmp_path):
+def test_install_opencode_uses_latest_tag_and_default_registry(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(manager.shutil, "which",
                         lambda name: {"node": "/n", "npm": "/npm"}.get(name))
@@ -72,8 +72,117 @@ def test_install_opencode_uses_unpinned_package(monkeypatch, tmp_path):
     monkeypatch.setattr(manager.subprocess, "run", run)
     assert manager.install_runtime("opencode", root=tmp_path, log=lambda *_: None) is True
     install_cmd = next(cmd for cmd in calls if len(cmd) > 1 and cmd[1] == "install")
-    assert install_cmd[:4] == ["/npm", "install", "-g", "@opencode/cli"]
+    assert install_cmd[:4] == ["/npm", "install", "-g", "@opencode/cli@latest"]
     assert not any(part.startswith("--registry") for part in install_cmd)
+
+
+def test_update_runtime_installs_latest_for_installed_engine(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(manager.shutil, "which",
+                        lambda name: {"node": "/n", "npm": "/npm"}.get(name))
+    monkeypatch.setattr(manager, "_npm_prefix", lambda npm: str(tmp_path))
+    monkeypatch.setattr(manager, "_runtime_installed", lambda runtime: True)
+    monkeypatch.setattr(manager, "installed_version", lambda runtime: "0.4.0-rc.2")
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        return SimpleNamespace(returncode=0,
+                               stdout="v24.23.0\n" if argv[1:] == ["-v"] else "changed 1 package",
+                               stderr="")
+
+    monkeypatch.setattr(manager.subprocess, "run", run)
+    logs = []
+    assert manager.update_runtime("deepseek", root=tmp_path, log=logs.append) is True
+    install_cmd = next(cmd for cmd in calls if len(cmd) > 1 and cmd[1] == "install")
+    assert install_cmd[:4] == ["/npm", "install", "-g", "@deepseek-ai/dsh@latest"]
+    assert any("更新完成" in line for line in logs)
+
+
+def test_update_requires_installed_engine(monkeypatch, tmp_path):
+    monkeypatch.setattr(manager.shutil, "which",
+                        lambda name: {"node": "/n", "npm": "/npm"}.get(name))
+    monkeypatch.setattr(manager, "_runtime_installed", lambda runtime: False)
+    monkeypatch.setattr(manager.subprocess, "run",
+                        lambda argv, **kw: SimpleNamespace(returncode=0, stdout="v24.23.0\n", stderr=""))
+    logs = []
+    assert manager.update_runtime("deepseek", root=tmp_path, log=logs.append) is False
+    assert any("未检测到已安装" in line for line in logs)
+
+
+@pytest.mark.parametrize("left,right,expected", [
+    ("0.4.0-rc.2", "0.4.0-rc.1", 1),
+    ("0.4.0", "0.4.0-rc.2", 1),
+    ("0.4.0-rc.10", "0.4.0-rc.2", 1),
+    ("1.0.0", "1.0.0", 0),
+    ("0.9.0", "0.10.0", -1),
+    ("v1.2.3", "1.2.3", 0),
+])
+def test_compare_versions(left, right, expected):
+    assert manager.compare_versions(left, right) == expected
+
+
+def test_version_status_reports_update(monkeypatch):
+    monkeypatch.setattr(manager, "installed_version", lambda runtime: "0.4.0-rc.1")
+    monkeypatch.setattr(manager, "latest_version", lambda runtime, **kw: "0.4.0-rc.2")
+    status = manager.version_status("deepseek")
+    assert status["updateAvailable"] is True
+    assert status["installedVersion"] == "0.4.0-rc.1"
+    assert status["latestVersion"] == "0.4.0-rc.2"
+
+
+def test_version_status_current_and_registry_failure(monkeypatch):
+    monkeypatch.setattr(manager, "installed_version", lambda runtime: "0.4.0-rc.2")
+    monkeypatch.setattr(manager, "latest_version", lambda runtime, **kw: "0.4.0-rc.2")
+    assert manager.version_status("deepseek")["updateAvailable"] is False
+
+    def fail(runtime, **kw):
+        raise RuntimeError("无法获取最新版本（URLError）")
+
+    monkeypatch.setattr(manager, "latest_version", fail)
+    status = manager.version_status("deepseek")
+    assert status["updateAvailable"] is False
+    assert "无法获取最新版本" in status["error"]
+
+
+def test_installed_version_reads_package_manifest(monkeypatch, tmp_path):
+    prefix = tmp_path / "npm-global"
+    package = manager._package_dir(prefix, "@deepseek-ai/dsh")
+    package.mkdir(parents=True)
+    (package / "package.json").write_text('{"version": "0.4.0-rc.2"}', encoding="utf-8")
+    monkeypatch.setattr(manager, "_prefix_from_executable", lambda runtime: prefix)
+    monkeypatch.setattr(manager, "_find_npm", lambda: None)
+    assert manager.installed_version("deepseek") == "0.4.0-rc.2"
+
+
+def test_latest_version_fetches_registry_and_caches(monkeypatch):
+    calls = []
+
+    class Response:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def read(self):
+            return self.payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(request, timeout=0):
+        calls.append(request.full_url)
+        return Response(b'{"version": "0.4.0-rc.2"}')
+
+    monkeypatch.setattr(manager.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(manager, "_LATEST_CACHE", {})
+    monkeypatch.setattr(manager, "_setting", lambda name, root: "")
+    assert manager.latest_version("deepseek") == "0.4.0-rc.2"
+    assert manager.latest_version("deepseek") == "0.4.0-rc.2"
+    assert calls == ["https://registry.npmjs.org/@deepseek-ai/dsh/latest"]
+    monkeypatch.setattr(manager, "_LATEST_CACHE", {})
+    assert manager.latest_version("deepseek", refresh=True) == "0.4.0-rc.2"
+    assert len(calls) == 2
 
 
 def test_install_deepseek_requires_supported_node(monkeypatch, tmp_path):
@@ -210,6 +319,46 @@ def test_uninstall_endpoint_runs_background_job(monkeypatch, tmp_path):
         job = _wait_job(client, response.json()["jobId"])
         assert job["state"] == "ok"
         assert job["action"] == "uninstall"
+
+
+def test_update_endpoint_runs_background_job(monkeypatch, tmp_path):
+    from easel.harnesses import manager as mgr
+
+    def fake_update(runtime, root=None, log=None):
+        if log:
+            log("正在更新测试包")
+        return True
+
+    monkeypatch.setattr(mgr, "update_runtime", fake_update)
+    with _client(monkeypatch, tmp_path) as client:
+        response = client.post("/api/settings/harness/deepseek/update")
+        assert response.status_code == 200
+        job = _wait_job(client, response.json()["jobId"])
+        assert job["state"] == "ok" and job["action"] == "update"
+        assert "正在更新测试包" in job["lines"]
+
+
+def test_versions_endpoint_reports_updates(monkeypatch, tmp_path):
+    from easel.harnesses import manager as mgr
+
+    def fake_status(runtime, refresh=False, root=None):
+        return {
+            "runtime": runtime,
+            "installedVersion": "0.4.0-rc.1" if runtime == "deepseek" else None,
+            "latestVersion": "0.4.0-rc.2" if runtime == "deepseek" else "1.0.0",
+            "updateAvailable": runtime == "deepseek",
+            "error": None,
+        }
+
+    monkeypatch.setattr(mgr, "version_status", fake_status)
+    with _client(monkeypatch, tmp_path) as client:
+        response = client.get("/api/settings/harness/versions")
+        assert response.status_code == 200
+        versions = response.json()["versions"]
+        assert versions["deepseek"]["updateAvailable"] is True
+        assert versions["deepseek"]["latestVersion"] == "0.4.0-rc.2"
+        assert versions["codex"]["updateAvailable"] is False
+        assert "hermes" not in versions and "api" not in versions
 
 
 def test_package_endpoints_reject_unsupported_and_current_engine(monkeypatch, tmp_path):

@@ -19,9 +19,8 @@ PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
 PROFILE="easel"
 CHAT_MODE=dsh
 INSTALL_CHOICE=false
-# DeepSeek Harness 版本钉住：dsh 处于 developer preview（官方预告会有 breaking changes），
-# 安装器默认安装已验证版本，EASEL_DSH_VERSION 可显式覆盖。
-DSH_VERSION="${EASEL_DSH_VERSION:-0.4.0-rc.1}"
+# DeepSeek Harness 默认安装 npm 最新版本；EASEL_DSH_VERSION 可显式固定版本。
+DSH_VERSION="${EASEL_DSH_VERSION:-latest}"
 for argument in "$@"; do
     case "$argument" in
         --api|--dsh)

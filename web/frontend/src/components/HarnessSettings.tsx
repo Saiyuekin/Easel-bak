@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { fetchEnvJob, fetchHarnessModels, fetchHarnessSettings, installHarness, saveHarnessSettings, uninstallHarness } from '../lib/api';
-import type { HarnessModel, HarnessSettingsResponse } from '../lib/api';
+import {
+  fetchEnvJob, fetchHarnessModels, fetchHarnessSettings, fetchHarnessVersions,
+  installHarness, saveHarnessSettings, uninstallHarness, updateHarness,
+} from '../lib/api';
+import type { HarnessModel, HarnessSettingsResponse, HarnessVersionInfo } from '../lib/api';
 import SettingsSelect from './SettingsSelect';
 import CodexConnection from './CodexConnection';
 
@@ -25,11 +28,12 @@ export default function HarnessSettings({ onChange, onSelect, previewRequest, on
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [pkgJob, setPkgJob] = useState<{
     runtime: string;
-    action: 'install' | 'uninstall';
+    action: 'install' | 'update' | 'uninstall';
     state: 'running' | 'ok' | 'fail';
     line: string;
     detail: string;
   } | null>(null);
+  const [versions, setVersions] = useState<Record<string, HarnessVersionInfo>>({});
   const modelRequest = useRef(0);
   const handledPreview = useRef<{ runtime: string } | undefined>(undefined);
 
@@ -54,6 +58,15 @@ export default function HarnessSettings({ onChange, onSelect, previewRequest, on
     });
     return () => { alive = false; modelRequest.current += 1; };
   }, [onChange, onSelect, refresh]);
+
+  // 已安装版本 vs npm latest：用于显示「有新版本」与更新按钮；失败不阻塞设置页。
+  useEffect(() => {
+    let alive = true;
+    fetchHarnessVersions().then((value) => {
+      if (alive) setVersions(value.versions || {});
+    }).catch(() => { /* 版本检查失败时仅不显示更新提示 */ });
+    return () => { alive = false; };
+  }, [refresh]);
 
   // A detected local CLI opens a preview here; saving remains the only mutation.
   useEffect(() => {
@@ -112,7 +125,10 @@ export default function HarnessSettings({ onChange, onSelect, previewRequest, on
     }
   };
   const pkgRunning = pkgJob?.state === 'running';
-  const runningFor = (id: string, action: 'install' | 'uninstall') =>
+  const ACTION_LABELS: Record<'install' | 'update' | 'uninstall', string> = {
+    install: '安装', update: '更新', uninstall: '卸载',
+  };
+  const runningFor = (id: string, action: 'install' | 'update' | 'uninstall') =>
     pkgJob?.state === 'running' && pkgJob.runtime === id && pkgJob.action === action;
   const reloadAgents = async () => {
     try {
@@ -121,15 +137,22 @@ export default function HarnessSettings({ onChange, onSelect, previewRequest, on
       /* 安装/卸载后的状态刷新失败时保留当前列表，用户可手动「重新读取」 */
     }
   };
-  const runPackageAction = async (action: 'install' | 'uninstall') => {
+  const reloadVersions = async () => {
+    try {
+      setVersions((await fetchHarnessVersions()).versions || {});
+    } catch { /* 版本检查失败时保留已有信息 */ }
+  };
+  const runPackageAction = async (action: 'install' | 'update' | 'uninstall') => {
     if (!selected || !settings) return;
     const engine = selected;
     if (action === 'uninstall'
       && !window.confirm(`确定卸载 ${engine.label}？将执行 npm uninstall -g，并移除本机全局 CLI。`)) return;
     setPkgJob({ runtime: engine.id, action, state: 'running',
-      line: action === 'install' ? '启动安装…' : '启动卸载…', detail: '' });
+      line: `启动${ACTION_LABELS[action]}…`, detail: '' });
     try {
-      const { jobId } = action === 'install' ? await installHarness(engine.id) : await uninstallHarness(engine.id);
+      const request = action === 'install' ? installHarness(engine.id)
+        : action === 'update' ? updateHarness(engine.id) : uninstallHarness(engine.id);
+      const { jobId } = await request;
       let failures = 0;
       for (;;) {
         // eslint-disable-next-line no-await-in-loop
@@ -154,8 +177,7 @@ export default function HarnessSettings({ onChange, onSelect, previewRequest, on
         }
         const detail = st.result?.detail || last || '';
         setPkgJob({
-          runtime: engine.id, action, state: st.state === 'ok' ? 'ok' : 'fail',
-          line: st.state === 'ok' ? (action === 'install' ? '安装完成' : '卸载完成') : '', detail,
+          runtime: engine.id, action, state: st.state === 'ok' ? 'ok' : 'fail', line: '', detail,
         });
         break;
       }
@@ -164,6 +186,7 @@ export default function HarnessSettings({ onChange, onSelect, previewRequest, on
         detail: error instanceof Error ? error.message : String(error) });
     }
     await reloadAgents();
+    await reloadVersions();
   };
 
   return (
@@ -210,30 +233,66 @@ export default function HarnessSettings({ onChange, onSelect, previewRequest, on
           <p className="desc">{runtime === 'api' ? '模型 API 直连 · 无需安装 Agent，模型在下方配置'
             : `${selected?.protocol || ''} · 连接由适配器管理，无需另选连接方式`}</p>
           <p className="desc">安装时默认安装 DeepSeek Harness，也可先跳过，进入这里选择已安装的其它引擎。选择引擎可查看对应配置，只有「保存底座」才切换；认证沿用各引擎自身配置。</p>
-          {selected?.installable && (
-            <div className="harness-package-actions">
-              {!selected.installed ? (
-                <button className="btn btn-sm btn-fill" disabled={pkgRunning || settingsLoading || busy}
-                  onClick={() => void runPackageAction('install')}>
-                  {runningFor(selected.id, 'install') ? '安装中…' : `安装 ${selected.label}`}
-                </button>
-              ) : (
-                <button className="btn btn-sm" disabled={pkgRunning || settingsLoading || busy || settings?.runtime === selected.id}
-                  title={settings?.runtime === selected.id ? '当前正在使用该底座，请先切换到其它引擎或仅聊天模式' : '卸载 npm 全局 CLI'}
-                  onClick={() => void runPackageAction('uninstall')}>
-                  {runningFor(selected.id, 'uninstall') ? '卸载中…' : `卸载 ${selected.label}`}
-                </button>
-              )}
-              {pkgJob && pkgJob.runtime === selected.id && (
-                <span className={`harness-package-status ${pkgJob.state}`} role="status">
-                  {pkgJob.state === 'running' ? (pkgJob.line || '处理中…')
-                    : pkgJob.state === 'ok' ? (pkgJob.action === 'install' ? '安装完成' : '卸载完成')
-                    : `失败：${pkgJob.detail || '请查看服务日志'}`}
-                </span>
-              )}
-            </div>
-          )}
-          {selected?.installable && <p className="desc">安装/卸载在本机后台执行 npm 全局命令，完成后自动刷新状态；卸载前请确认当前底座不是该引擎。</p>}
+          {selected?.installable && (() => {
+            const version = versions[selected.id];
+            const jobHere = pkgJob && pkgJob.runtime === selected.id ? pkgJob : null;
+            let versionNote = '';
+            if (selected.installed) {
+              if (version?.installedVersion) {
+                if (version.updateAvailable && version.latestVersion) {
+                  versionNote = `发现新版本 ${version.latestVersion}（当前 ${version.installedVersion}）`;
+                } else if (version.latestVersion) {
+                  versionNote = `已是最新版本（${version.installedVersion}）`;
+                } else {
+                  versionNote = `已安装版本 ${version.installedVersion}`;
+                }
+              } else if (version?.error) {
+                versionNote = `版本检查失败：${version.error}`;
+              }
+            } else if (version?.latestVersion) {
+              versionNote = `将安装最新版本 ${version.latestVersion}`;
+            } else if (version?.error) {
+              versionNote = `版本检查失败：${version.error}`;
+            }
+            return (
+              <>
+                <div className="harness-package-actions">
+                  {!selected.installed ? (
+                    <button className="btn btn-sm btn-fill" disabled={pkgRunning || settingsLoading || busy}
+                      onClick={() => void runPackageAction('install')}>
+                      {runningFor(selected.id, 'install') ? '安装中…' : `安装 ${selected.label}（最新版）`}
+                    </button>
+                  ) : (
+                    <>
+                      {version?.updateAvailable && version.latestVersion && (
+                        <button className="btn btn-sm btn-fill" disabled={pkgRunning || settingsLoading || busy}
+                          onClick={() => void runPackageAction('update')}>
+                          {runningFor(selected.id, 'update') ? '更新中…' : `更新到 ${version.latestVersion}`}
+                        </button>
+                      )}
+                      <button className="btn btn-sm" disabled={pkgRunning || settingsLoading || busy || settings?.runtime === selected.id}
+                        title={settings?.runtime === selected.id ? '当前正在使用该底座，请先切换到其它引擎或仅聊天模式' : '卸载 npm 全局 CLI'}
+                        onClick={() => void runPackageAction('uninstall')}>
+                        {runningFor(selected.id, 'uninstall') ? '卸载中…' : `卸载 ${selected.label}`}
+                      </button>
+                    </>
+                  )}
+                  {jobHere && (
+                    <span className={`harness-package-status ${jobHere.state}`} role="status">
+                      {jobHere.state === 'running' ? (jobHere.line || '处理中…')
+                        : jobHere.state === 'ok'
+                          ? `${ACTION_LABELS[jobHere.action]}完成`
+                          : `${ACTION_LABELS[jobHere.action]}失败：${jobHere.detail || '请查看服务日志'}`}
+                    </span>
+                  )}
+                  {!pkgRunning && versionNote && (
+                    <span className={`harness-package-status${version?.updateAvailable ? ' warn' : ''}`} role="status">{versionNote}</span>
+                  )}
+                </div>
+              </>
+            );
+          })()}
+          {selected?.installable && <p className="desc">安装/更新均在后台执行 npm 全局命令（默认 latest，可用 EASEL_DSH_VERSION 固定 dsh 版本），完成后自动刷新状态；卸载前请确认当前底座不是该引擎。</p>}
           {runtime === 'deepseek' && <p className="desc">DeepSeek Harness 通过标准 ACP（dsh --profile acp）驱动。模型与 API Key 在 dsh 自身的设置（dsh web → 设置 → 模型）中配置，改动即时生效、无需重启 Easel。</p>}
           {runtime === 'hermes' && <p className="desc">Hermes 使用独立的 easel profile；请按安装提示创建并配置它。Easel 不复制默认 profile 的配置或凭证。</p>}
           {selected && !selected.installed && !selected.installable && (

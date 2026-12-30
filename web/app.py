@@ -1587,8 +1587,10 @@ _HARNESS_PKG_LOCK = threading.Lock()
 
 
 def _start_harness_package_job(runtime: str, action: str) -> dict:
-    """在后台线程安装/卸载底座 CLI（npm），任务状态复用 /api/env/job/{id} 查询。"""
+    """在后台线程安装/更新/卸载底座 CLI（npm），任务状态复用 /api/env/job/{id} 查询。"""
     from easel.harnesses import manager
+    if action not in ("install", "update", "uninstall"):
+        raise HTTPException(400, "未知的底座操作")
     if not manager.installable(runtime):
         raise HTTPException(400, "该底座不支持页面安装/卸载，请按安装提示手动配置")
     if action == "uninstall" and _harness_settings()["runtime"] == runtime:
@@ -1617,6 +1619,8 @@ def _start_harness_package_job(runtime: str, action: str) -> dict:
                     job["lines"] = (job["lines"] + [text])[-40:]
                 if action == "install":
                     ok = manager.install_runtime(runtime, PROJECT_ROOT, log=log)
+                elif action == "update":
+                    ok = manager.update_runtime(runtime, PROJECT_ROOT, log=log)
                 else:
                     ok = manager.uninstall_runtime(runtime, PROJECT_ROOT, log=log)
                 job["state"] = "ok" if ok else "fail"
@@ -1643,9 +1647,33 @@ async def api_harness_install(runtime: str):
     return _start_harness_package_job(runtime, "install")
 
 
+@app.post("/api/settings/harness/{runtime}/update")
+async def api_harness_update(runtime: str):
+    return _start_harness_package_job(runtime, "update")
+
+
 @app.post("/api/settings/harness/{runtime}/uninstall")
 async def api_harness_uninstall(runtime: str):
     return _start_harness_package_job(runtime, "uninstall")
+
+
+@app.get("/api/settings/harness/versions")
+async def api_harness_versions(refresh: bool = False):
+    """已安装版本 vs npm latest（有更新时 updateAvailable=true）。"""
+    from easel.harnesses import manager
+    runtimes = [runtime for runtime in harness_store.IDS if manager.installable(runtime)]
+
+    def collect() -> dict:
+        result = {}
+        for runtime in runtimes:
+            try:
+                result[runtime] = manager.version_status(runtime, refresh=refresh, root=PROJECT_ROOT)
+            except Exception as error:  # noqa: BLE001
+                result[runtime] = {"runtime": runtime, "installedVersion": None, "latestVersion": None,
+                                   "updateAvailable": False, "error": f"{type(error).__name__}"}
+        return result
+
+    return {"versions": await asyncio.to_thread(collect)}
 
 
 class CodexProbeRequest(BaseModel):
