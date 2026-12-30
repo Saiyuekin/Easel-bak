@@ -14,6 +14,7 @@ import asyncio
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -217,6 +218,92 @@ def _warn_unwritable_profiles_dir(profiles_dir: Path | None = None) -> None:
               file=sys.stderr)
 
 
+def _scheduler_mode(value: str | None) -> str:
+    """Resolve scheduler mode from ``--scheduler`` and EASEL_SCHEDULER env."""
+    mode = (value or "auto").strip().lower()
+    if mode not in ("auto", "sidecar", "off"):
+        mode = "auto"
+    if mode == "auto":
+        env_value = os.environ.get("EASEL_SCHEDULER", "").strip().lower()
+        if env_value in ("off", "0", "false", "no", "disable", "disabled"):
+            return "off"
+        return "sidecar"
+    return mode
+
+
+class _SchedulerSidecar:
+    """Supervise ``easel.automation.scheduler`` as a child process of ``easel web``.
+
+    Exit code 3 means a standalone scheduler already owns the project lock; in
+    that case supervision stops instead of restarting the sidecar.
+    """
+
+    def __init__(self, env: dict[str, str]):
+        self.env = dict(env)
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen | None = None
+        self._thread: threading.Thread | None = None
+        self._log_path = PROJECT_ROOT / "outputs" / "_automation" / "scheduler-sidecar.log"
+
+    def start(self) -> None:
+        try:
+            self._log_path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        self._thread = threading.Thread(target=self._run, name="easel-scheduler-sidecar", daemon=True)
+        self._thread.start()
+
+    def _spawn(self) -> subprocess.Popen:
+        stream = self._log_path.open("ab")
+        try:
+            return subprocess.Popen(
+                [sys.executable, "-m", "easel.automation.scheduler", "--root", str(PROJECT_ROOT)],
+                cwd=str(PROJECT_ROOT), stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
+                env=self.env)
+        finally:
+            stream.close()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                proc = self._spawn()
+            except OSError:
+                if self._stop.wait(5):
+                    return
+                continue
+            with self._lock:
+                self._proc = proc
+            code = proc.wait()
+            with self._lock:
+                self._proc = None
+            if self._stop.is_set():
+                return
+            if code == 3:  # standalone scheduler already owns the lock
+                return
+            if self._stop.wait(3):
+                return
+
+    def stop(self) -> None:
+        self._stop.set()
+        with self._lock:
+            proc = self._proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+
+
 def cmd_web(args) -> int:
     """启动 Web 工作台（FastAPI + React），默认 http://localhost:7860。"""
     from easel.runtime_env import web_environment
@@ -231,14 +318,73 @@ def cmd_web(args) -> int:
         print(f"{RED}未找到 web/app.py{NC} — 安装可能不完整，请重跑 `bash setup.sh`。",
               file=sys.stderr)
         return 1
+    sidecar = None
+    if _scheduler_mode(getattr(args, "scheduler", None)) == "sidecar":
+        sidecar = _SchedulerSidecar(env)
+        sidecar.start()
     # 透传子进程返回码：端口占用/依赖缺失导致 app.py 立刻退出时，调用方
     # （自启/CI/脚本）能据此判断启动是否成功，而非恒拿到 0。
-    result = subprocess.run(
-        [sys.executable, str(script)],
-        cwd=str(PROJECT_ROOT),
-        env=env,
-    )
-    return result.returncode
+    try:
+        result = subprocess.run(
+            [sys.executable, str(script)],
+            cwd=str(PROJECT_ROOT),
+            env=env,
+        )
+        return result.returncode
+    finally:
+        if sidecar is not None:
+            sidecar.stop()
+
+
+def cmd_scheduler(args) -> int:
+    """运行自动化调度进程（sidecar 或 systemd 独立服务）。"""
+    from easel.automation.scheduler import run_scheduler
+
+    return run_scheduler(PROJECT_ROOT, tick_seconds=getattr(args, "tick_seconds", 15))
+
+
+def cmd_automation(args) -> int:
+    """自动化任务 CLI：list / trigger / tick / run。"""
+    from easel.automation.store import AutomationStore
+
+    action = getattr(args, "action", "")
+    store = AutomationStore(PROJECT_ROOT / "outputs" / "_automation" / "automation.db")
+    if action == "list":
+        tasks = store.list_tasks()
+        if not tasks:
+            print("暂无自动化任务")
+            return 0
+        for task in tasks:
+            state = "启用" if task["enabled"] else "停用"
+            print(f"{task['id']} [{state}] {task['name']} ({task['kind']}) "
+                  f"next={task['next_run_at'] or '-'} last={task['last_status'] or '-'}")
+        return 0
+    if action == "trigger":
+        try:
+            run = store.enqueue_manual(args.task_id)
+        except (KeyError, ValueError) as error:
+            print(f"触发失败：{error}", file=sys.stderr)
+            return 1
+        print(f"已排队：{run['id']}（任务 {args.task_id}）")
+        return 0
+    if action == "tick":
+        from easel.automation.scheduler import tick
+
+        summary = tick(PROJECT_ROOT, store=store, log=print)
+        print(f"已启动 {len(summary['launched'])} 个运行")
+        return 0
+    if action == "run":
+        from easel.automation.runner import run_run
+
+        try:
+            status = run_run(args.run_id, root=PROJECT_ROOT, store=store)
+        except (ValueError, OSError) as error:
+            print(f"执行失败：{error}", file=sys.stderr)
+            return 1
+        print(f"运行结束：{status}")
+        return 0 if status == "ok" else 1
+    print("未知 automation 子命令", file=sys.stderr)
+    return 2
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -270,7 +416,27 @@ def main(argv: list[str] | None = None) -> int:
     # web
     p_web = sub.add_parser("web", help="启动 Web UI")
     p_web.add_argument("--port", type=int, default=7860, help="端口（默认 7860）")
+    p_web.add_argument("--scheduler", choices=("auto", "sidecar", "off"), default="auto",
+                       help="自动化调度模式：auto/sidecar 随 web 启动 sidecar，off 不启动（默认 auto）")
     p_web.set_defaults(func=cmd_web)
+
+    # scheduler（自动化调度进程：sidecar 或独立服务）
+    p_sched = sub.add_parser("scheduler", help="启动自动化调度进程（处理定时任务）")
+    p_sched.add_argument("--tick-seconds", type=int, default=15, help="检查间隔秒数（默认 15）")
+    p_sched.set_defaults(func=cmd_scheduler)
+
+    # automation（任务管理与执行）
+    p_auto = sub.add_parser("automation", help="自动化任务：列表 / 触发 / 执行")
+    auto_sub = p_auto.add_subparsers(dest="action", required=True)
+    auto_sub.add_parser("list", help="列出自动化任务").set_defaults(func=cmd_automation)
+    p_tick = auto_sub.add_parser("tick", help="执行一次到期检查（供系统定时器调用）")
+    p_tick.set_defaults(func=cmd_automation)
+    p_run = auto_sub.add_parser("run", help="执行指定运行记录（供调度器调用）")
+    p_run.add_argument("--run-id", required=True)
+    p_run.set_defaults(func=cmd_automation)
+    p_trig = auto_sub.add_parser("trigger", help="手动排队运行一次任务")
+    p_trig.add_argument("task_id")
+    p_trig.set_defaults(func=cmd_automation)
 
     args = parser.parse_args(argv)
     try:

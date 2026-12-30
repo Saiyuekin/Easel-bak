@@ -4863,6 +4863,191 @@ async def api_ideas_delete(iid: str):
     return {"ok": True, "deleted": iid}
 
 
+# ═══════════════════════════════════════════════════════════════════════
+# 自动化任务（定时调度：SQLite 状态 + sidecar / 独立 scheduler 进程）
+# ═══════════════════════════════════════════════════════════════════════
+
+
+def _automation_store():
+    from easel.automation.store import AutomationStore
+    return AutomationStore(OUTPUTS_DIR / "_automation" / "automation.db")
+
+
+class AutomationTaskRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    kind: str = Field(min_length=1, max_length=40)
+    timing: dict
+    config: dict = Field(default_factory=dict)
+    prompt: str = Field(default="", max_length=8000)
+    enabled: bool = True
+
+
+class AutomationTaskUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    kind: str | None = Field(default=None, min_length=1, max_length=40)
+    timing: dict | None = None
+    config: dict | None = None
+    prompt: str | None = Field(default=None, max_length=8000)
+    enabled: bool | None = None
+
+
+def _validate_task_kind(kind: str) -> str:
+    from easel.automation import prompts
+    if kind not in prompts.KINDS:
+        raise HTTPException(400, "未知的自动化任务类型")
+    return kind
+
+
+def _validate_task_config(config: dict) -> dict:
+    if not isinstance(config, dict):
+        raise HTTPException(400, "任务配置格式无效")
+    try:
+        size = len(json.dumps(config, ensure_ascii=False))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "任务配置格式无效")
+    if size > 20000:
+        raise HTTPException(400, "任务配置过大")
+    return config
+
+
+def _automation_task_view(task: dict) -> dict:
+    from easel.automation import prompts, schedule
+    result = dict(task)
+    try:
+        result["timing_text"] = schedule.describe_timing(task.get("timing") or {})
+    except ValueError:
+        result["timing_text"] = ""
+    result["kind_label"] = prompts.KINDS.get(task.get("kind", ""), prompts.KINDS["custom"])["label"]
+    return result
+
+
+def _automation_run_view(run: dict) -> dict:
+    item = dict(run)
+    item["log_tail"] = (item.get("log_tail") or "")[-4000:]
+    return item
+
+
+@app.get("/api/automation/status")
+async def api_automation_status():
+    from easel.automation import prompts
+    store = _automation_store()
+    state = await asyncio.to_thread(store.scheduler_status)
+    heartbeat = state.get("heartbeat_at")
+    online = bool(heartbeat and time.time() - float(heartbeat) < 90)
+    return {
+        "scheduler": {"online": online, "heartbeatAt": heartbeat, "pid": state.get("pid")},
+        "kinds": [{"id": key, "label": meta["label"], "description": meta["description"],
+                   "fields": meta["fields"], "defaultConfig": prompts.default_config(key)}
+                  for key, meta in prompts.KINDS.items()],
+        "notifyChannels": list(prompts.NOTIFY_CHANNELS),
+        "platforms": prompts.PLATFORM_LABELS,
+    }
+
+
+@app.get("/api/automation/tasks")
+async def api_automation_tasks():
+    store = _automation_store()
+    tasks = await asyncio.to_thread(store.list_tasks)
+    return {"tasks": [_automation_task_view(task) for task in tasks]}
+
+
+@app.post("/api/automation/tasks")
+async def api_automation_task_create(req: AutomationTaskRequest):
+    from easel.automation import schedule
+    _validate_task_kind(req.kind)
+    _validate_task_config(req.config)
+    try:
+        timing = schedule.validate_timing(req.timing)
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+    name = req.name.strip()
+    if not name:
+        raise HTTPException(400, "任务名称不能为空")
+    store = _automation_store()
+    try:
+        task = await asyncio.to_thread(store.create_task, name=name, kind=req.kind, timing=timing,
+                                       config=req.config, prompt=req.prompt, enabled=req.enabled)
+    except (ValueError, OSError) as error:
+        raise HTTPException(400, str(error))
+    return _automation_task_view(task)
+
+
+@app.put("/api/automation/tasks/{task_id}")
+async def api_automation_task_update(task_id: str, req: AutomationTaskUpdate):
+    from easel.automation import schedule
+    changes: dict = {}
+    if req.name is not None:
+        name = req.name.strip()
+        if not name:
+            raise HTTPException(400, "任务名称不能为空")
+        changes["name"] = name
+    if req.kind is not None:
+        changes["kind"] = _validate_task_kind(req.kind)
+    if req.timing is not None:
+        try:
+            changes["timing"] = schedule.validate_timing(req.timing)
+        except ValueError as error:
+            raise HTTPException(400, str(error))
+    if req.config is not None:
+        changes["config"] = _validate_task_config(req.config)
+    if req.prompt is not None:
+        changes["prompt"] = req.prompt
+    if req.enabled is not None:
+        changes["enabled"] = req.enabled
+    store = _automation_store()
+    task = await asyncio.to_thread(store.update_task, task_id, changes)
+    if task is None:
+        raise HTTPException(404, "自动化任务不存在")
+    return _automation_task_view(task)
+
+
+@app.delete("/api/automation/tasks/{task_id}")
+async def api_automation_task_delete(task_id: str):
+    store = _automation_store()
+    removed = await asyncio.to_thread(store.delete_task, task_id)
+    if not removed:
+        raise HTTPException(404, "自动化任务不存在")
+    return {"ok": True}
+
+
+@app.post("/api/automation/tasks/{task_id}/run")
+async def api_automation_task_run(task_id: str):
+    store = _automation_store()
+    try:
+        run = await asyncio.to_thread(store.enqueue_manual, task_id)
+    except KeyError:
+        raise HTTPException(404, "自动化任务不存在")
+    except ValueError as error:
+        raise HTTPException(409, str(error))
+    return {"ok": True, "runId": run["id"], "run": run}
+
+
+@app.get("/api/automation/runs")
+async def api_automation_runs(task_id: str | None = None, limit: int = 50):
+    store = _automation_store()
+    runs = await asyncio.to_thread(store.list_runs, task_id, limit)
+    return {"runs": [_automation_run_view(run) for run in runs]}
+
+
+@app.get("/api/automation/runs/{run_id}")
+async def api_automation_run_detail(run_id: str):
+    store = _automation_store()
+    run = await asyncio.to_thread(store.get_run, run_id)
+    if run is None:
+        raise HTTPException(404, "运行记录不存在")
+    item = _automation_run_view(run)
+    report = ""
+    if run.get("result_path"):
+        path = PROJECT_ROOT / run["result_path"]
+        try:
+            if path.is_file():
+                report = path.read_text(encoding="utf-8", errors="replace")[:8000]
+        except OSError:
+            report = ""
+    item["report"] = report
+    return item
+
+
 if __name__ == "__main__":
     import uvicorn
     from easel.runtime_env import web_environment

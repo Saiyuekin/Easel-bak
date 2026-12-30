@@ -15,6 +15,14 @@ All notable changes to Easel are documented in this file.
   (npmmirror falls back to the official registry) and initialize new installs to
   the `deepseek` engine; `--api` keeps the chat-only mode.
 
+- Added the scheduled automation subsystem: Web page 「工作台 → 自动化」 manages
+  multi-kind tasks (daily topic pipeline, hot-topic scan, writing evaluation,
+  progress check, schedule planning, custom prompt) with daily/weekly/interval/cron
+  timings in a shared SQLite store; a sidecar scheduler starts with `easel web`
+  (or standalone `easel scheduler` under systemd) claims due tasks and runs each
+  through the Agent in an isolated runner subprocess, with optional webhook
+  notifications on completion/failure. See [docs/automation.md](docs/automation.md).
+
 ### Removed
 
 - Removed the OpenClaw engine entirely: gateway/session runtime, question bridge,

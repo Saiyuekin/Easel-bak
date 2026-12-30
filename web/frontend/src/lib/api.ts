@@ -1125,4 +1125,126 @@ export function fetchAvailableModels(
   });
 }
 
+// ═══ 自动化任务（定时调度） ═══
+
+export interface AutomationTiming {
+  kind: 'daily' | 'weekly' | 'interval' | 'cron';
+  time?: string;
+  days?: (string | number)[];
+  minutes?: number;
+  expression?: string;
+}
+
+export interface AutomationConfig {
+  persona?: string;
+  platforms?: string[];
+  topic_count?: number;
+  min_score?: number;
+  draft_count?: number;
+  days?: number;
+  timeout_seconds?: number;
+  notify?: {
+    channel?: string;
+    webhook_env?: string;
+    webhook?: string;
+    secret_env?: string;
+    on_failure?: boolean;
+    max_chars?: number;
+  };
+  [key: string]: unknown;
+}
+
+export interface AutomationTask {
+  id: string;
+  name: string;
+  kind: string;
+  kind_label?: string;
+  prompt: string;
+  config: AutomationConfig;
+  timing: AutomationTiming;
+  timing_text?: string;
+  enabled: boolean;
+  created_at: number;
+  updated_at: number;
+  next_run_at: string | null;
+  last_run_at: string | null;
+  last_status: string | null;
+}
+
+export interface AutomationRun {
+  id: string;
+  task_id: string;
+  kind: string;
+  name: string;
+  trigger: 'scheduled' | 'manual' | string;
+  scheduled_for: string | null;
+  status: 'queued' | 'running' | 'ok' | 'failed' | 'timeout' | 'cancelled';
+  created_at: number;
+  started_at: number | null;
+  ended_at: number | null;
+  pid?: number | null;
+  timeout_seconds?: number;
+  result_path: string | null;
+  log_tail: string;
+  error: string | null;
+  report?: string;
+}
+
+export interface AutomationKindMeta {
+  id: string;
+  label: string;
+  description: string;
+  fields: string[];
+  defaultConfig: AutomationConfig;
+}
+
+export interface AutomationStatusResponse {
+  scheduler: { online: boolean; heartbeatAt: number | null; pid: number | null };
+  kinds: AutomationKindMeta[];
+  notifyChannels: string[];
+  platforms: Record<string, string>;
+}
+
+export function fetchAutomationStatus(): Promise<AutomationStatusResponse> {
+  return request('/api/automation/status');
+}
+
+export function fetchAutomationTasks(): Promise<{ tasks: AutomationTask[] }> {
+  return request('/api/automation/tasks');
+}
+
+export function createAutomationTask(payload: {
+  name: string; kind: string; timing: AutomationTiming; config: AutomationConfig; prompt?: string; enabled?: boolean;
+}): Promise<AutomationTask> {
+  return request('/api/automation/tasks', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
+}
+
+export function updateAutomationTask(id: string, payload: {
+  name?: string; kind?: string; timing?: AutomationTiming; config?: AutomationConfig; prompt?: string; enabled?: boolean;
+}): Promise<AutomationTask> {
+  return request(`/api/automation/tasks/${encodeURIComponent(id)}`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
+}
+
+export function deleteAutomationTask(id: string): Promise<{ ok: boolean }> {
+  return request(`/api/automation/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export function runAutomationTask(id: string): Promise<{ ok: boolean; runId: string; run: AutomationRun }> {
+  return request(`/api/automation/tasks/${encodeURIComponent(id)}/run`, { method: 'POST' });
+}
+
+export function fetchAutomationRuns(taskId?: string, limit = 50): Promise<{ runs: AutomationRun[] }> {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (taskId) query.set('task_id', taskId);
+  return request(`/api/automation/runs?${query.toString()}`);
+}
+
+export function fetchAutomationRun(runId: string): Promise<AutomationRun> {
+  return request(`/api/automation/runs/${encodeURIComponent(runId)}`);
+}
+
 export { request };
