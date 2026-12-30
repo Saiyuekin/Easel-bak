@@ -45,6 +45,8 @@ def describe(runtime: str) -> dict:
         result["installed"] = True
     except (HarnessError, OSError):
         result["installed"] = False
+    from .manager import installable
+    result["installable"] = installable(runtime)
     return result
 
 

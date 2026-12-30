@@ -51,7 +51,7 @@ export interface HarnessSettingsResponse {
   codex_auto_approve: boolean;
   codex_effort?: string;
   locked: boolean;
-  agents: { id: string; label: string; protocol: string; installed: boolean; install_hint: string }[];
+  agents: { id: string; label: string; protocol: string; installed: boolean; install_hint: string; installable?: boolean }[];
 }
 
 export function fetchHarnessSettings(): Promise<HarnessSettingsResponse> {
@@ -77,6 +77,15 @@ export function saveHarnessSettings(runtime: string, model: string, sandbox: str
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ runtime, model, sandbox, codex_auto_approve: codexAutoApprove, codex_effort: codexEffort }),
   });
+}
+
+/** 页面安装/卸载引擎 CLI（后台 npm 任务）；进度用 fetchEnvJob(jobId) 查询。 */
+export function installHarness(runtime: string): Promise<{ jobId: string; id: string; action: string; state: string }> {
+  return request(`/api/settings/harness/${encodeURIComponent(runtime)}/install`, { method: 'POST' });
+}
+
+export function uninstallHarness(runtime: string): Promise<{ jobId: string; id: string; action: string; state: string }> {
+  return request(`/api/settings/harness/${encodeURIComponent(runtime)}/uninstall`, { method: 'POST' });
 }
 
 export interface CodexStatus {

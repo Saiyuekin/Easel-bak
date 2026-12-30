@@ -1706,6 +1706,10 @@ textarea.field { resize: vertical; min-height: 90px; }
 .settings-select:disabled { background: var(--surface-2); color: var(--text-tertiary); cursor: not-allowed; }
 .settings-overlay .settings-engine-control { display: flex; align-items: center; gap: 8px; }
 .settings-overlay .settings-engine-control .settings-select-wrap { flex: 1; min-width: 0; }
+.settings-overlay .harness-package-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
+.settings-overlay .harness-package-status { font-size: 12px; line-height: 1.5; color: var(--text-secondary); word-break: break-word; }
+.settings-overlay .harness-package-status.ok { color: #15803d; }
+.settings-overlay .harness-package-status.fail { color: #b91c1c; }
 .settings-overlay .settings-help { position: relative; flex: none; display: inline-flex; }
 .settings-overlay .settings-help-trigger { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: none; border-radius: 50%; background: transparent; color: var(--text-tertiary); font: inherit; font-size: 16px; cursor: help; }
 .settings-overlay .settings-help-trigger:hover, .settings-overlay .settings-help-trigger:focus-visible { background: var(--surface-hover); color: var(--accent-end); }

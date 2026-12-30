@@ -1583,6 +1583,71 @@ async def api_harness_settings_save(req: HarnessSettingsRequest):
     return await api_harness_settings()
 
 
+_HARNESS_PKG_LOCK = threading.Lock()
+
+
+def _start_harness_package_job(runtime: str, action: str) -> dict:
+    """在后台线程安装/卸载底座 CLI（npm），任务状态复用 /api/env/job/{id} 查询。"""
+    from easel.harnesses import manager
+    if not manager.installable(runtime):
+        raise HTTPException(400, "该底座不支持页面安装/卸载，请按安装提示手动配置")
+    if action == "uninstall" and _harness_settings()["runtime"] == runtime:
+        raise HTTPException(409, "当前正在使用该底座，请先切换到其它底座或仅聊天模式后再卸载")
+    if not _HARNESS_PKG_LOCK.acquire(blocking=False):
+        raise HTTPException(409, "已有底座安装/卸载任务正在进行，请稍候")
+    started = False
+    try:
+        job_id = uuid.uuid4().hex[:16]
+        if len(_ENV_JOBS) >= 200:
+            for k, _ in sorted((kv for kv in _ENV_JOBS.items() if kv[1].get("ended")),
+                               key=lambda kv: kv[1]["ended"])[:100]:
+                _ENV_JOBS.pop(k, None)
+        job = {"jobId": job_id, "id": runtime, "action": action, "state": "running",
+               "lines": [], "result": None, "started": int(time.time()), "ended": None}
+        _ENV_JOBS[job_id] = job
+
+        def _run() -> None:
+            lines: list[str] = []
+            try:
+                def log(line: str) -> None:
+                    text = str(line).strip()
+                    if not text:
+                        return
+                    lines.append(text)
+                    job["lines"] = (job["lines"] + [text])[-40:]
+                if action == "install":
+                    ok = manager.install_runtime(runtime, PROJECT_ROOT, log=log)
+                else:
+                    ok = manager.uninstall_runtime(runtime, PROJECT_ROOT, log=log)
+                job["state"] = "ok" if ok else "fail"
+                job["result"] = {"id": runtime, "state": job["state"],
+                                 "detail": None if ok else (lines[-1] if lines else f"{action} failed")}
+            except Exception as error:  # noqa: BLE001
+                job["state"] = "fail"
+                job["result"] = {"id": runtime, "state": "fail",
+                                 "detail": f"{type(error).__name__}: {error}"}
+            finally:
+                job["ended"] = int(time.time())
+                _HARNESS_PKG_LOCK.release()
+
+        threading.Thread(target=_run, daemon=True).start()
+        started = True
+        return {"jobId": job_id, "id": runtime, "action": action, "state": "running"}
+    finally:
+        if not started:
+            _HARNESS_PKG_LOCK.release()
+
+
+@app.post("/api/settings/harness/{runtime}/install")
+async def api_harness_install(runtime: str):
+    return _start_harness_package_job(runtime, "install")
+
+
+@app.post("/api/settings/harness/{runtime}/uninstall")
+async def api_harness_uninstall(runtime: str):
+    return _start_harness_package_job(runtime, "uninstall")
+
+
 class CodexProbeRequest(BaseModel):
     model: str = Field(default="", max_length=240)
     effort: str = Field(default="", max_length=16)

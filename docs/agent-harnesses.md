@@ -137,6 +137,12 @@ bin 目录加入当前进程 PATH，并在尚未保存底座选择时把执行�
 `EASEL_DSH_VERSION` / `EASEL_DSH_REGISTRY` 可覆盖版本与源。安装完成后在设置页点「重新读取」即可
 选择 DeepSeek Harness。
 
+设置页安装/卸载：在「设置 → Agent 底座」选中 DeepSeek Harness、OpenCode 或 Codex 时，可直接点击
+「安装 / 卸载」按钮；后台执行对应的 npm 全局命令（DeepSeek Harness 钉住 `@deepseek-ai/dsh@0.4.0-rc.1`
+并使用 `registry.npmjs.org`，OpenCode 为 `@opencode/cli`，Codex 为 `@openai/codex`），进度通过
+`/api/env/job/{jobId}` 查询，完成后状态自动刷新。正在作为当前底座使用的引擎不允许卸载（需先切换到
+其它引擎或仅聊天模式）；Hermes 与通用 ACP 仍按各自的安装提示手动配置。
+
 认证与模型全部由 dsh 原生管理：运行 `dsh web`，在「设置 → 模型」保存 DeepSeek API Key
 （密钥存储于 `$DSH_HOME/.credentials.yaml`，配置位于 `profiles/<profile>/cordis.patch.yml`，
 支持 DeepSeek 官方 API 及任意 OpenAI 兼容网关）。Easel 不写入、不复制、不迁移这些凭证。
