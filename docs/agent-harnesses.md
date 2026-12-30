@@ -182,6 +182,12 @@ Web 重启或进程回收后的 `session/resume` 恢复会话身份与持久化�
 版本不支持 transcript 回放（上游 README 明确标注 unsupported），模型上下文不自动
 恢复。需要跨重启记忆的部署请保持 dsh 会话进程活跃，或等待上游支持回放。
 
+会话续接能力以 ACP 能力字段存在为准：dsh 的 `sessionCapabilities.resume` 是空对象 `{}`
+（存在即支持），Easel 不会把它误判为不支持；首轮因上游模型错误失败后仍保留会话绑定，
+重试或下一轮会通过 `session/resume` 继续同一原生会话。dsh 透传的上游模型 HTTP 错误
+（如额度不足、限流、认证失败、模型不可用）会被转换为可读提示（状态码 + 上游摘要 +
+处理建议），不再显示原始嵌套 JSON，也不会在提示中回显 API Key。
+
 验收要点（在 `docs/agent-harnesses.md` 既有验收清单之外）：
 
 - 切换 DeepSeek Harness 后新建对话，验证文字回复与流式输出；

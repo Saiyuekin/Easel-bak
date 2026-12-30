@@ -1,7 +1,9 @@
 """DeepSeek Harness (dsh) integration through its ACP stdio server."""
 from __future__ import annotations
 
+import json
 import os
+import re
 import subprocess
 from collections.abc import Mapping
 from dataclasses import replace
@@ -12,6 +14,76 @@ from easel.dsh_model import KEY_ENV_NAME, ensure_patch, unified_model
 from .acp import ACPAdapter
 from .base import Descriptor, HarnessError, RunRequest
 from .commands import deepseek_command
+
+
+_TURN_FAILURE = re.compile(r"Internal error: turn failed:\s*(?:(\d{3})\s*:\s*)?(.+)", re.DOTALL)
+
+
+def friendly_error(message: str) -> str:
+    """Translate dsh's upstream model failures into an actionable message.
+
+    dsh reports provider HTTP errors as ACP JSON-RPC errors shaped like
+    ``Internal error: turn failed: 400: {...JSON...}``. Keep the status and a
+    bounded upstream summary instead of surfacing the raw nested payload.
+    """
+    match = _TURN_FAILURE.search(message or "")
+    if not match:
+        return message
+    status = match.group(1) or ""
+    raw = match.group(2).strip()
+    summary = code = kind = ""
+    if raw.startswith("{"):
+        try:
+            payload = json.loads(raw)
+        except (ValueError, TypeError):
+            payload = None
+        if isinstance(payload, dict):
+            err = payload.get("error") if isinstance(payload.get("error"), dict) else payload
+            summary = str(err.get("message") or "")
+            code = str(err.get("code") or "")
+            kind = str(err.get("type") or "")
+    lowered = f"{summary} {code} {kind} {raw}".lower()
+    if any(marker in lowered for marker in (
+            "budget", "quota", "insufficient", "neuron", "billing", "balance",
+            "额度", "配额", "余额")):
+        reason = "模型服务额度或预算不足"
+        hint = "请检查上游账户额度/预算，稍后重试或切换模型；本轮失败不会破坏会话，可直接重新发送。"
+    elif status == "429" or any(marker in lowered for marker in (
+            "rate limit", "rate_limit", "too many requests", "限流")):
+        reason = "模型服务请求受到限流"
+        hint = "请稍后重试或切换模型；本轮失败不会破坏会话，可直接重新发送。"
+    elif status in ("401", "403") or any(marker in lowered for marker in (
+            "unauthorized", "invalid api key", "invalid_api_key", "authentication",
+            "forbidden", "认证")):
+        reason = "模型服务认证失败"
+        hint = "请检查统一模型配置中的 API Key（或 dsh 原生凭证）后重试；本轮失败不会破坏会话。"
+    elif any(marker in lowered for marker in (
+            "model_not_found", "model not found", "unknown model", "unsupported model",
+            "invalid model", "no such model", "model does not exist", "pinned model",
+            "模型不可用", "模型不存在")):
+        reason = "模型不可用或模型名不正确"
+        hint = "请检查统一模型配置中的模型名，或确认上游提供方仍支持该模型；本轮失败不会破坏会话。"
+    elif any(marker in lowered for marker in (
+            "context_length", "context window", "context_length_exceeded",
+            "too many tokens", "maximum context", "上下文")):
+        reason = "模型上下文超出限制"
+        hint = "请缩短输入、减少附件或新建对话后重试。"
+    elif status.startswith("5"):
+        reason = "模型服务暂时不可用"
+        hint = "请稍后重试；本轮失败不会破坏会话，可直接重新发送。"
+    elif status == "400":
+        reason = "模型服务拒绝了本轮请求（模型、参数或额度可能不满足要求）"
+        hint = "请检查统一模型配置（模型名、根地址、API Key）与上游服务状态后重试；本轮失败不会破坏会话。"
+    else:
+        reason = "模型服务请求失败"
+        hint = "请检查统一模型配置（模型名、根地址、API Key）与上游服务状态后重试；本轮失败不会破坏会话。"
+    detail = " ".join(summary.split())[:180]
+    if code and code.lower() not in detail.lower():
+        detail = f"{detail}（{code}）" if detail else code
+    if not detail:
+        detail = " ".join(raw.split())[:180]
+    status_text = f"（HTTP {status}）" if status else ""
+    return f"{reason}{status_text}：{detail}。{hint}" if detail else f"{reason}{status_text}。{hint}"
 
 
 class DeepSeekAdapter(ACPAdapter):
@@ -74,13 +146,24 @@ class DeepSeekAdapter(ACPAdapter):
             if patch is not None:
                 command = (*command, "--patch", str(patch))
                 model = ""  # the generated patch already sets the model
-        await super().run(replace(request, command=command, env=self._profile_env(raw_env), model=model),
-                          emit, ask, bind)
+        try:
+            await super().run(replace(request, command=command, env=self._profile_env(raw_env), model=model),
+                              emit, ask, bind)
+        except HarnessError as error:
+            message = friendly_error(str(error))
+            if message != str(error):
+                raise HarnessError(message) from None
+            raise
 
     async def load_session(self, rpc, params, session_id: str, capabilities: dict) -> dict:
         # dsh implements the standard session/resume method and advertises
         # sessionCapabilities.resume, not the legacy session/load path.
-        if not (capabilities.get("sessionCapabilities") or {}).get("resume"):
+        # ACP advertises capability flags by key presence; dsh uses an empty
+        # object for ``resume`` ({}), which is falsy in Python. Only an absent
+        # or explicitly false flag means unsupported.
+        session_capabilities = capabilities.get("sessionCapabilities")
+        resume = session_capabilities.get("resume") if isinstance(session_capabilities, dict) else None
+        if resume is None or resume is False:
             raise HarnessError("DeepSeek Harness 不支持会话续接；请新建对话")
         result = await rpc.call("session/resume", {**params, "sessionId": session_id})
         if not isinstance(result, dict):

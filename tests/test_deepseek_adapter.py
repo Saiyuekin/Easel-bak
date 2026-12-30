@@ -305,3 +305,70 @@ def test_deepseek_run_without_unified_config_uses_native_config(tmp_path, monkey
     assert sent.model == "native-model"
     assert "EASEL_DSH_MODEL_API_KEY" not in sent.env
     assert not stale.exists()
+
+
+def test_deepseek_resume_capability_accepts_empty_object_flag(tmp_path):
+    """Real dsh advertises sessionCapabilities.resume as {} (presence = supported)."""
+    calls = []
+
+    class FakeRPC:
+        async def call(self, method, params):
+            calls.append((method, params))
+            return {"configOptions": [{"category": "model", "id": "model"}]}
+
+    result = asyncio.run(DeepSeekAdapter().load_session(
+        FakeRPC(), {}, "session-1", {"sessionCapabilities": {"close": {}, "resume": {}}}))
+    assert calls[0][0] == "session/resume"
+    assert result == {"configOptions": [{"category": "model", "id": "model"}]}
+    for capabilities in (
+            {"sessionCapabilities": {"resume": False}}, {"sessionCapabilities": {}}, {}):
+        with pytest.raises(HarnessError, match="不支持会话续接"):
+            asyncio.run(DeepSeekAdapter().load_session(FakeRPC(), {}, "session-1", capabilities))
+
+
+def test_deepseek_resume_with_empty_object_capability_continues(tmp_path):
+    adapter = DeepSeekAdapter()
+    bound = []
+
+    async def run(native_id):
+        await adapter.run(request_for(tmp_path, "object-resume", native_id=native_id),
+                          lambda *_: None, _reject_questions, bound.append)
+
+    asyncio.run(run(""))
+    asyncio.run(run(bound[-1]))
+    methods = [item.get("method") for item in audit(tmp_path)]
+    assert methods.count("session/new") == 1
+    assert methods.count("session/resume") == 1
+    assert methods.count("session/prompt") == 2
+
+
+def test_deepseek_wraps_upstream_turn_errors(tmp_path):
+    with pytest.raises(HarnessError) as caught:
+        asyncio.run(DeepSeekAdapter().run(
+            request_for(tmp_path, "turn-error"), lambda *_: None,
+            _reject_questions, lambda _value: None))
+    message = str(caught.value)
+    assert message.startswith("模型服务额度或预算不足（HTTP 400）")
+    assert "provider_rejected_request" in message
+    assert "本轮失败不会破坏会话" in message
+    assert "Internal error" not in message and "{" not in message
+
+
+def test_friendly_error_maps_common_provider_failures():
+    from easel.harnesses.deepseek import friendly_error
+
+    def turn(status, payload):
+        return "Agent 协议错误：Internal error: turn failed: " + status + ": " + __import__("json").dumps(payload)
+
+    assert friendly_error("普通错误") == "普通错误"
+    auth = friendly_error(turn("401", {"error": {"message": "invalid api key", "code": "invalid_api_key"}}))
+    assert auth.startswith("模型服务认证失败（HTTP 401）")
+    model = friendly_error(turn("404", {"message": "model not found", "code": "model_not_found"}))
+    assert model.startswith("模型不可用或模型名不正确")
+    limit = friendly_error(turn("429", {"message": "rate limit exceeded"}))
+    assert limit.startswith("模型服务请求受到限流")
+    generic = friendly_error(turn("502", {"message": "bad gateway"}))
+    assert generic.startswith("模型服务暂时不可用（HTTP 502）")
+    fallback = friendly_error("Internal error: turn failed: 400: upstream rejected raw body")
+    assert fallback.startswith("模型服务拒绝了本轮请求")
+    assert len(fallback) < 400

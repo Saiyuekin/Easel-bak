@@ -58,7 +58,8 @@ while True:
     if method == "initialize":
         if runtime == "deepseek":
             reply(message, {"protocolVersion": 1, "agentCapabilities": {
-                "sessionCapabilities": {"close": {}, "list": {}, "resume": mode != "no-resume"}}})
+                "sessionCapabilities": {"close": {}, "list": {},
+                                         "resume": {} if mode == "object-resume" else mode != "no-resume"}}})
         else:
             reply(message, {"protocolVersion": 1, "agentCapabilities": {"loadSession": mode != "no-resume"}})
     elif method == "initialized":
@@ -152,6 +153,11 @@ while True:
             sys.exit(1)
         if mode == "error":
             send({"id": message["id"], "error": {"code": -32000, "message": "invalid model secret-test-key"}})
+            continue
+        if mode == "turn-error":
+            send({"id": message["id"], "error": {"code": -32603, "message": "Internal error: turn failed: 400: " + json.dumps({
+                "message": "All routed providers rejected the request as invalid. Cloudflare neuron budget exhausted",
+                "type": "invalid_request_error", "code": "provider_rejected_request"})}})
             continue
         if runtime == "codex":
             common = {"threadId": thread_id, "turnId": turn_id, "itemId": "text"}
