@@ -23,6 +23,12 @@ All notable changes to Easel are documented in this file.
   through the Agent in an isolated runner subprocess, with optional webhook
   notifications on completion/failure. See [docs/automation.md](docs/automation.md).
 
+- Added deployment tooling (`scripts/deploy.sh`): one-command install
+  (clone `deepseek` branch, venv + `setup.sh`, generate and start systemd
+  `easel-web` / `easel-scheduler` services, health check), `update` (fast-forward
+  pull, dependency refresh when needed, restart + health check), `rollback`,
+  `status`, `logs`; documented in [docs/deployment.md](docs/deployment.md).
+
 ### Removed
 
 - Removed the OpenClaw engine entirely: gateway/session runtime, question bridge,

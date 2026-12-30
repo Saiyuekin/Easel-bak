@@ -1,0 +1,139 @@
+# 部署、更新与一键安装
+
+线上部署统一使用 `deepseek` 分支。前端构建产物 `web/frontend/dist/` 已随分支提交，**部署机不需要 Node 构建前端**；
+`easel web` 默认会随进程拉起 sidecar 自动化调度器（`easel-scheduler` 独立服务方式见下文）。
+
+## 一、一键安装（全新机器）
+
+在部署机上以普通用户（有 sudo 权限）执行：
+
+```bash
+git clone -b deepseek https://github.com/Saiyuekin/Easel.git /opt/Easel
+cd /opt/Easel
+bash scripts/deploy.sh install --dir /opt/Easel --port 7860
+```
+
+`deploy.sh install` 会依次：
+
+1. 复用/克隆 `deepseek` 分支（可传 `--repo` / `--branch` 指向自己的仓库）；
+2. 创建 `.venv` 并执行 `bash setup.sh --dsh`（安装 Python/Web 依赖、Node 与 `@deepseek-ai/dsh`、Playwright Chromium 等）；
+3. 生成并启用 systemd 服务：
+   - `easel-web.service`：`.venv/bin/easel web --port 7860 --scheduler off`（Web 单独运行，`Restart=always`）
+   - `easel-scheduler.service`：`.venv/bin/easel scheduler`（独立调度进程，`Restart=always`）
+4. 启动服务并做健康检查（`/api/status` + 调度进程心跳 `/api/automation/status`）。
+
+没有 systemd 的环境（容器/精简系统）可加 `--no-service`，安装完依赖后手动运行 `.venv/bin/easel web`
+（默认自带 sidecar 调度器，无需单独启动调度器）。
+
+> 也可以用仓库自带的一键安装脚本 `bash setup.sh` 只安装应用（不注册服务），再执行
+> `bash scripts/deploy.sh install-service` 补装 systemd 服务。
+
+安装完成后请配置模型与密钥（在 `dsh` 中：`dsh web` → 设置 → 模型，或参考
+[agent-harnesses](agent-harnesses.md)），以及自动化任务的通知 webhook（项目 `.env` 中设置
+`EASEL_NOTIFY_WEBHOOK`，见 [automation](automation.md)）。
+
+## 二、日常更新并生效（推荐）
+
+```bash
+cd /opt/Easel
+bash scripts/deploy.sh update
+```
+
+`deploy.sh update` 流程：
+
+1. 切换到 `deepseek` 分支（当前若在其他分支）；
+2. 检查工作区无未提交改动（有改动会中止，避免覆盖本地修改）；
+3. `git fetch origin` + `git merge --ff-only origin/deepseek` 快进到最新提交；
+4. 如果 `pyproject.toml` / `setup.py` / `requirements*.txt` 有变更，自动执行 `.venv/bin/pip install -e .`；
+5. `systemctl restart easel-web easel-scheduler` 使新代码生效；
+6. 健康检查：`/api/status` 就绪 + `/api/automation/status` 调度进程在线。
+
+可选参数：`--dir DIR`（仓库目录）、`--branch BRANCH`、`--port PORT`、`--no-restart`（只拉代码不重启）。
+更新前会把上一个提交写入 `outputs/_deploy/previous_commit`，出问题可执行 `bash scripts/deploy.sh rollback` 回滚代码并重启。
+
+### 如果不用 systemd（手动/容器运行）
+
+直接重启 `easel web` 进程（例如 `Ctrl+C` 后重新执行 `.venv/bin/easel web`，或容器重启）。新进程启动时会自动：
+- 加载新的 `web/frontend/dist`（无需再 `npm run build`）；
+- 重新拉起 sidecar 自动化调度器（或让位给已有的独立调度器）；
+- 调度任务的 SQLite 状态在 `outputs/_automation/automation.db`，重启不丢失。
+
+### 关于 `easel web` 的自动安装/自动更新（首次部署后常被问到）
+
+- `easel web` 启动时，若检测到没装 dsh 会后台自动安装 latest 版本（`EASEL_AUTO_INSTALL_DSH=0` 可关闭）；
+- 设置页「Agent 底座」支持页面安装/更新/卸载引擎 CLI（`/api/settings/harness/...`），
+  每次打开设置会查询 npm latest，有新版会显示「发现新版本」与「更新到 x.y.z」；
+- 这些都不需要重启 Web（安装完成后点「重新读取」即可）；**更新 Easel 自身代码**才需要重启 Web（`deploy.sh update` 已包含）。
+
+## 三、Windows 本机更新
+
+```powershell
+cd D:\Workspaces\WriterSolutions\Easel
+git pull origin deepseek
+# 若 pyproject.toml 变了：
+.venv\Scripts\python.exe -m pip install -e .
+```
+然后重启 `easel web` / `.venv\Scripts\easel.exe web` 即可（`.venv\Scripts\easel.exe web` 默认也会自动启动 sidecar 调度器）。
+全新安装用仓库根目录的 `setup.ps1`（一键安装依赖、dsh、前端、Chromium 等），再手动启动 `easel web`。
+
+## 四、常用运维命令
+
+```bash
+bash scripts/deploy.sh status            # 服务状态 + Web 健康检查 + 调度进程心跳
+bash scripts/deploy.sh logs -f           # 跟踪 easel-web / easel-scheduler 日志（journalctl）
+bash scripts/deploy.sh restart           # 仅重启 Web 与调度服务并健康检查
+bash scripts/deploy.sh install-service   # 重新生成/更新 systemd 服务（例如改了端口后）
+bash scripts/deploy.sh rollback          # 回滚到上次 update 之前的提交并重启
+```
+
+systemd 服务单元默认内容（`install-service` 生成到 `/etc/systemd/system/`）：
+
+```ini
+# easel-web.service
+[Unit]
+Description=Easel Web Workbench
+After=network.target
+[Service]
+Type=simple
+User=youruser
+WorkingDirectory=/opt/Easel
+Environment=EASEL_ROOT=/opt/Easel
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-/opt/Easel/.env
+ExecStart=/opt/Easel/.venv/bin/easel web --port 7860 --scheduler off
+Restart=always
+RestartSec=3
+[Install]
+WantedBy=multi-user.target
+```
+
+```ini
+# easel-scheduler.service
+[Unit]
+Description=Easel Automation Scheduler
+After=network.target
+[Service]
+Type=simple
+User=youruser
+WorkingDirectory=/opt/Easel
+Environment=EASEL_ROOT=/opt/Easel
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-/opt/Easel/.env
+ExecStart=/opt/Easel/.venv/bin/easel scheduler
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+```
+
+`.env` 中的配置（模型网关、`EASEL_NOTIFY_WEBHOOK`、`EASEL_EXTRA_HOSTS` 等）通过 `EnvironmentFile` 注入服务；
+`outputs/`、`profiles/`、`.env` 等运行数据不在 Git 中，`git pull` / `rollback` 不会影响它们。
+
+## 五、升级排障
+
+- **`git merge --ff-only` 失败**：本地与 `origin/deepseek` 分叉（一般是有本地提交或历史被改写过）；
+  检查 `git log --oneline -5`，必要时 `git reset --hard origin/deepseek`（会丢弃本地代码改动；`outputs/` 不受影响）。
+- **健康检查失败**：`bash scripts/deploy.sh logs` 查看 `easel-web` 日志；常见原因是依赖未安装
+  （重新 `bash setup.sh`）或端口被占用、`.env` 中 `EASEL_PORT` 与 `--port` 冲突。
+- **调度进程未在线**：确认 `easel-scheduler.service` 处于 active；若用独立调度服务，Web 的 `--scheduler off` 必须保留，
+  避免 sidecar 与独立服务并存（脚本已默认处理，项目锁 `outputs/_automation/scheduler.lock` 也会互斥）。

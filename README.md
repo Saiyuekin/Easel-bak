@@ -371,6 +371,7 @@ Web 默认运行在 `7860`。执行引擎（DeepSeek Harness）没有常驻网�
 ## 📑 文档
 
 - [自动化任务（定时调度：热点扫描 / 每日选题 / 写作评估 / 进度巡检 / 计划安排）](docs/automation.md)
+- [部署、更新与一键安装（deploy.sh / systemd 服务）](docs/deployment.md)
 - [热点数据源接入：Python 脚本 / HTTP 服务 / RSS 订阅](docs/trend-collectors.md)
 - [渠道平台接入指南](docs/channel-platforms.md)
 - [能力地图](docs/skill-function-mapping.md)
