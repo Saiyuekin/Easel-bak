@@ -220,7 +220,7 @@ export default function SettingsPanel({ onClose, banner = '' }: Props) {
     setModelLists((m) => ({ ...m, [key]: { loading: true, models: m[key]?.models || [], err: '' } }));
     try {
       const proto = r.slot === 'custom' ? (r.protocol || 'openai') : (r.type === 'anthropic' ? 'anthropic' : 'openai');
-      const d = await fetchAvailableModels(r.baseUrl || '', r.keyNew || '', proto, r.slot || '', r.name || '');
+      const d = await fetchAvailableModels(r.baseUrl || '', r.keyNew || '', proto, r.slot || '', r.name || '', r.id || '');
       const fetchedAt = Date.now();
       setModelLists((m) => ({ ...m, [key]: { loading: false, models: d.models, err: d.models.length ? '' : '该端点没有返回模型', fetchedAt } }));
       if (d.models.length) {
@@ -287,7 +287,9 @@ export default function SettingsPanel({ onClose, banner = '' }: Props) {
       .filter((r) => r.slot)
       .map((r) => ({
         slot: r.slot as string,
-        name: r.slot === 'custom' ? r.name.trim().toLowerCase() : '',
+        id: r.slot === 'llm' ? (r.id || '') : undefined,
+        name: r.slot === 'custom' ? r.name.trim().toLowerCase()
+          : r.slot === 'llm' ? r.name.trim() : '',
         // 后端在这些字段里塞的是展示占位（'官方'/'（未配置）'/'本机'/'—'），不是真值：
         // 原样回传会被后端的 Base URL 校验打成 400，导致该行永远保存不了。
         model: PLACEHOLDERS.has(r.model) ? '' : r.model,
@@ -363,11 +365,25 @@ export default function SettingsPanel({ onClose, banner = '' }: Props) {
     anthropic: { model: true, base: true },
     siliconflow: { model: false, base: true },
     custom: { model: true, base: true },
+    llm: { model: true, base: true },
   };
 
 
   const setPrimaryRow = (i: number) =>
     setChatRows((rs) => rs.map((r, j) => (r.slot ? { ...r, role: j === i ? '主' : '备' } : r)));
+
+  const addLlmRow = () => {
+    setChatRows((rs) => {
+      const extra = rs.filter((r) => r.slot === 'llm').length;
+      const hasPrimary = rs.some((r) => r.slot && r.role === '主');
+      const row: ModelRow = {
+        id: `llm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        slot: 'llm', order: rs.length + 1, name: `LLM ${extra + 1}`, sub: '自定义 LLM',
+        type: 'openai', model: '', baseUrl: '', keyMasked: '', role: hasPrimary ? '备' : '主', result: '缺配置',
+      };
+      return [...rs, row];
+    });
+  };
 
   const removeRow = (i: number) => {
     // 删行后整体索引前移一位：把该通道的会话态键同步平移，
@@ -455,16 +471,18 @@ export default function SettingsPanel({ onClose, banner = '' }: Props) {
               ? { model: r.modelEditable !== false, base: r.baseEditable !== false }
               : undefined);
           const isCustom = r.slot === 'custom';
+          const isLlm = r.slot === 'llm';
+          const named = isCustom || isLlm;
           return (
             <div className="prow" key={i}>
               <span className={`step${r.order === 0 ? ' ghost' : ''}`}>{isCustom ? i + 1 : r.order}</span>
-              {isCustom ? (
+              {named ? (
                 <span className="pname">
                   <input
                     className="mock"
                     value={r.name}
-                    placeholder="名称"
-                    onChange={(e) => ops?.onRow?.(i, { name: e.target.value.toLowerCase() })}
+                    placeholder={isLlm ? '配置名称（如主力/备用）' : '名称'}
+                    onChange={(e) => ops?.onRow?.(i, { name: isCustom ? e.target.value.toLowerCase() : e.target.value })}
                   />
                 </span>
               ) : (
@@ -514,11 +532,11 @@ export default function SettingsPanel({ onClose, banner = '' }: Props) {
                 <span>{r.type}</span>
               )}
               {ed && ed.model && (!ops?.media || r.adv) ? (
-                <span className={`model-cell${isCustom ? ' custom-model-cell' : ''}`} ref={(el) => { modelCellRefs.current[k(i)] = el; }}>
+                <span className={`model-cell${named ? ' custom-model-cell' : ''}`} ref={(el) => { modelCellRefs.current[k(i)] = el; }}>
                   <input
                     className="mock"
                     value={r.model}
-                    placeholder={isCustom ? '模型名' : ''}
+                    placeholder={named ? '模型名' : ''}
                     onChange={(e) => ops?.onRow?.(i, { model: e.target.value })}
                     onFocus={() => setOpenDd((s) => ({ ...s, [k(i)]: true }))}
                   />
@@ -640,8 +658,8 @@ export default function SettingsPanel({ onClose, banner = '' }: Props) {
                 <span className={`tag ${r.role === '主' ? 'main' : 'backup'}`}>{r.role}</span>
               )}
               <span className={`stt ${rt.cls}`}>{rt.text}</span>
-              {isCustom && ops?.onRemove ? (
-                <button className="row-del" onClick={() => ops.onRemove?.(i)} title="删除该供应商">✕</button>
+              {named && ops?.onRemove ? (
+                <button className="row-del" onClick={() => ops.onRemove?.(i)} title={isLlm ? '删除该 LLM 配置' : '删除该供应商'}>✕</button>
               ) : ops?.media && r.slot ? (
                 <button className="adv-btn" onClick={() => ops?.onRow?.(i, { adv: !r.adv })}>
                   {r.adv ? '收起' : '高级'}
@@ -657,7 +675,8 @@ export default function SettingsPanel({ onClose, banner = '' }: Props) {
     );
   };
 
-  const chatOk = chatRows.length > 0 && !chatRows[0].result.includes('缺');
+  const primaryChatRow = chatRows.find((r) => r.role === '主') || chatRows[0];
+  const chatOk = !!primaryChatRow && !primaryChatRow.result.includes('缺');
   const transOk = transRows.length > 1 && transRows[1].result.includes('已配置');
 
   return (
@@ -741,13 +760,16 @@ export default function SettingsPanel({ onClose, banner = '' }: Props) {
                       <span className={`pill ${chatOk ? 'ok' : 'off'}`}><span className="dot" />{chatOk ? '已配置' : '未配置'}</span>
                       {selftest && <span className="desc">上次自测 {hhmm(selftest.testedAt)}</span>}
                       <span className="spacer" />
+                      <button className="btn btn-sm" onClick={addLlmRow} disabled={selectedHarness !== harness}>
+                        + 添加 LLM
+                      </button>
                       <button className="btn btn-sm" onClick={() => void doSelftest('chat')} disabled={testing || selectedHarness !== harness}>自测本通道</button>
                     </div>
                     {renderBoard(chatRows, { onRow: (i, p) => updateRow(setChatRows, i, p), onPrimary: setPrimaryRow, onRemove: removeRow }, 'chat')}
                     <div className="foot-note">
                       {selectedHarness === 'deepseek'
-                        ? '只配这一处即可：仅聊天模式直接使用，DeepSeek Harness 每轮对话前会自动生成 dsh 模型覆盖（--patch）并通过环境变量传递 Key（不写入 dsh 配置文件）。留空则沿用 dsh 原生配置；保存后下一轮生效，无需重启。'
-                        : '保存即写入 .env，下一轮生效；留空表示沿用旧 Key。'}
+                        ? '可配置多个 LLM，点击行尾「主/备」切换主配置；主配置会同步到仅聊天模式与 DeepSeek Harness（每轮对话前自动生成 dsh 覆盖层 --patch，Key 仅通过环境变量传递）。保存后下一轮对话立即生效，无需重启 Easel 或 dsh；Key 留空表示沿用该配置已存的 Key。'
+                        : '可配置多个 LLM，主/备可切换；保存即写入 .env 并立即生效，无需重启；Key 留空表示沿用该配置已存的 Key。'}
                     </div>
                 </section>
                 )}

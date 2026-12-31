@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  fetchEnvJob, fetchHarnessModels, fetchHarnessSettings, fetchHarnessVersions,
-  installHarness, saveHarnessSettings, uninstallHarness, updateHarness,
+  ApiError, fetchEnvJob, fetchHarnessModels, fetchHarnessPackageJob, fetchHarnessSettings,
+  fetchHarnessVersions, installHarness, saveHarnessSettings, uninstallHarness, updateHarness,
 } from '../lib/api';
-import type { HarnessModel, HarnessSettingsResponse, HarnessVersionInfo } from '../lib/api';
+import type { HarnessModel, HarnessPackageJob, HarnessSettingsResponse, HarnessVersionInfo } from '../lib/api';
 import SettingsSelect from './SettingsSelect';
 import CodexConnection from './CodexConnection';
+
+type PackageAction = 'install' | 'update' | 'uninstall';
+
+const ACTION_LABELS: Record<PackageAction, string> = {
+  install: '安装', update: '更新', uninstall: '卸载',
+};
 
 export default function HarnessSettings({ onChange, onSelect, previewRequest, onPreviewHandled }: {
   onChange: (runtime: string) => void;
@@ -27,15 +33,74 @@ export default function HarnessSettings({ onChange, onSelect, previewRequest, on
   const [refresh, setRefresh] = useState(0);
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [pkgJob, setPkgJob] = useState<{
+    jobId: string;
     runtime: string;
-    action: 'install' | 'update' | 'uninstall';
+    action: PackageAction;
     state: 'running' | 'ok' | 'fail';
     line: string;
     detail: string;
   } | null>(null);
   const [versions, setVersions] = useState<Record<string, HarnessVersionInfo>>({});
   const modelRequest = useRef(0);
+  const pkgPollSeq = useRef(0);
   const handledPreview = useRef<{ runtime: string } | undefined>(undefined);
+
+  const reloadAgents = async () => {
+    try {
+      setSettings(await fetchHarnessSettings());
+    } catch {
+      /* 安装/卸载后的状态刷新失败时保留当前列表，用户可手动「重新读取」 */
+    }
+  };
+  const reloadVersions = async () => {
+    try {
+      setVersions((await fetchHarnessVersions()).versions || {});
+    } catch { /* 版本检查失败时保留已有信息 */ }
+  };
+  const pollPackageJob = async (jobId: string, runtimeId: string, action: PackageAction) => {
+    const sequence = ++pkgPollSeq.current;
+    let failures = 0;
+    for (;;) {
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (pkgPollSeq.current !== sequence) return;
+      let st;
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        st = await fetchEnvJob(jobId);
+      } catch {
+        failures += 1;
+        if (failures >= 3) {
+          if (pkgPollSeq.current === sequence) {
+            setPkgJob({ jobId, runtime: runtimeId, action, state: 'fail', line: '',
+              detail: '任务状态查询失败（服务可能已重启）' });
+          }
+          break;
+        }
+        continue;
+      }
+      if (pkgPollSeq.current !== sequence) return;
+      const last = (st.lines || []).filter((line) => line.trim()).slice(-1)[0] || '';
+      if (st.state === 'running') {
+        setPkgJob({ jobId, runtime: runtimeId, action, state: 'running', line: last || '处理中…', detail: '' });
+        continue;
+      }
+      const detail = st.result?.detail || last || '';
+      setPkgJob({
+        jobId, runtime: runtimeId, action, state: st.state === 'ok' ? 'ok' : 'fail', line: '', detail,
+      });
+      break;
+    }
+  };
+  const resumePackageJob = async (job: HarnessPackageJob) => {
+    if (job.state !== 'running') return;
+    const last = (job.lines || []).filter((line) => line.trim()).slice(-1)[0] || '';
+    setPkgJob({ jobId: job.jobId, runtime: job.id, action: job.action, state: 'running',
+      line: last || '处理中…', detail: '' });
+    await pollPackageJob(job.jobId, job.id, job.action);
+    await reloadAgents();
+    await reloadVersions();
+  };
 
   useEffect(() => {
     let alive = true;
@@ -51,12 +116,13 @@ export default function HarnessSettings({ onChange, onSelect, previewRequest, on
       setEffort(value.codex_effort || '');
       onChange(value.runtime);
       onSelect(value.runtime);
+      if (value.packageJob?.state === 'running') void resumePackageJob(value.packageJob);
     }).catch((error) => {
       if (alive) setNote(`读取失败：${error instanceof Error ? error.message : String(error)}`);
     }).finally(() => {
       if (alive) setSettingsLoading(false);
     });
-    return () => { alive = false; modelRequest.current += 1; };
+    return () => { alive = false; modelRequest.current += 1; pkgPollSeq.current += 1; };
   }, [onChange, onSelect, refresh]);
 
   // 已安装版本 vs npm latest：用于显示「有新版本」与更新按钮；失败不阻塞设置页。
@@ -125,64 +191,38 @@ export default function HarnessSettings({ onChange, onSelect, previewRequest, on
     }
   };
   const pkgRunning = pkgJob?.state === 'running';
-  const ACTION_LABELS: Record<'install' | 'update' | 'uninstall', string> = {
-    install: '安装', update: '更新', uninstall: '卸载',
-  };
-  const runningFor = (id: string, action: 'install' | 'update' | 'uninstall') =>
+  const runningFor = (id: string, action: PackageAction) =>
     pkgJob?.state === 'running' && pkgJob.runtime === id && pkgJob.action === action;
-  const reloadAgents = async () => {
-    try {
-      setSettings(await fetchHarnessSettings());
-    } catch {
-      /* 安装/卸载后的状态刷新失败时保留当前列表，用户可手动「重新读取」 */
-    }
-  };
-  const reloadVersions = async () => {
-    try {
-      setVersions((await fetchHarnessVersions()).versions || {});
-    } catch { /* 版本检查失败时保留已有信息 */ }
-  };
-  const runPackageAction = async (action: 'install' | 'update' | 'uninstall') => {
+  const runPackageAction = async (action: PackageAction) => {
     if (!selected || !settings) return;
     const engine = selected;
     if (action === 'uninstall'
       && !window.confirm(`确定卸载 ${engine.label}？将执行 npm uninstall -g，并移除本机全局 CLI。`)) return;
-    setPkgJob({ runtime: engine.id, action, state: 'running',
+    setPkgJob({ jobId: '', runtime: engine.id, action, state: 'running',
       line: `启动${ACTION_LABELS[action]}…`, detail: '' });
     try {
       const request = action === 'install' ? installHarness(engine.id)
         : action === 'update' ? updateHarness(engine.id) : uninstallHarness(engine.id);
       const { jobId } = await request;
-      let failures = 0;
-      for (;;) {
-        // eslint-disable-next-line no-await-in-loop
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-        let st;
-        try {
-          // eslint-disable-next-line no-await-in-loop
-          st = await fetchEnvJob(jobId);
-        } catch {
-          failures += 1;
-          if (failures >= 3) {
-            setPkgJob({ runtime: engine.id, action, state: 'fail', line: '',
-              detail: '任务状态查询失败（服务可能已重启）' });
-            break;
-          }
-          continue;
-        }
-        const last = (st.lines || []).filter((line) => line.trim()).slice(-1)[0] || '';
-        if (st.state === 'running') {
-          setPkgJob({ runtime: engine.id, action, state: 'running', line: last || '处理中…', detail: '' });
-          continue;
-        }
-        const detail = st.result?.detail || last || '';
-        setPkgJob({
-          runtime: engine.id, action, state: st.state === 'ok' ? 'ok' : 'fail', line: '', detail,
-        });
-        break;
-      }
+      await pollPackageJob(jobId, engine.id, action);
     } catch (error) {
-      setPkgJob({ runtime: engine.id, action, state: 'fail', line: '',
+      if (error instanceof ApiError && error.status === 409) {
+        try {
+          const active = (await fetchHarnessPackageJob()).job;
+          if (active && active.state === 'running') {
+            const last = (active.lines || []).filter((line) => line.trim()).slice(-1)[0] || '';
+            setPkgJob({ jobId: active.jobId, runtime: active.id, action: active.action, state: 'running',
+              line: last || '处理中…', detail: '' });
+            await pollPackageJob(active.jobId, active.id, active.action);
+            await reloadAgents();
+            await reloadVersions();
+            return;
+          }
+        } catch {
+          /* 接续查询失败时保留原始错误提示 */
+        }
+      }
+      setPkgJob({ jobId: '', runtime: engine.id, action, state: 'fail', line: '',
         detail: error instanceof Error ? error.message : String(error) });
     }
     await reloadAgents();
@@ -283,6 +323,11 @@ export default function HarnessSettings({ onChange, onSelect, previewRequest, on
                         : jobHere.state === 'ok'
                           ? `${ACTION_LABELS[jobHere.action]}完成`
                           : `${ACTION_LABELS[jobHere.action]}失败：${jobHere.detail || '请查看服务日志'}`}
+                    </span>
+                  )}
+                  {pkgRunning && !jobHere && pkgJob && (
+                    <span className="harness-package-status running" role="status">
+                      另一个底座正在{ACTION_LABELS[pkgJob.action]}，请稍候…
                     </span>
                   )}
                   {!pkgRunning && versionNote && (

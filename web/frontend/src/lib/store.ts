@@ -40,6 +40,8 @@ export interface ChatSession {
   derivedAt?: number;   // 派生时间戳（旁路会话独有）
   seedTurns?: number;   // 派生时携带的快照轮数（旁路会话独有）
   pendingInjections?: PendingInjection[]; // 已带回但尚未送达主会话的旁路结论（父会话独有）
+  quickstart?: boolean;          // 本条会话由「第一条内容向导」(F4) 发起
+  quickstartPlatform?: string;   // 向导里选的平台名称
 }
 
 /** 进行中的流式状态（存于 App，不随页面切换/ChatPage 卸载而丢失）。 */

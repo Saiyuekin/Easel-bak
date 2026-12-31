@@ -4,10 +4,10 @@ import type { ComponentType } from 'react';
 import {
   IconChat, IconSkills, IconOutputs, IconAccounts, IconProfile,
   IconNewChat, IconEdit, IconArchive, IconUnarchive, IconTrash, IconChevron,
-  IconDashboard, IconSideSession,
+  IconDashboard, IconSideSession, IconFire, IconIdea, IconCalendar,
+  IconPublish, IconTimer, IconCompetitorAnalysis,
 } from './icons';
 import { IconGear } from './settingsIcons';
-import ThemeToggle from './ThemeToggle';
 
 export type Page = 'dashboard' | 'chat' | 'trends' | 'ideas' | 'calendar' | 'publish' | 'breakdown' | 'automation' | 'skills' | 'outputs' | 'accounts' | 'profile';
 
@@ -25,17 +25,65 @@ interface SidebarProps {
   apiDirect: boolean;
   agentRuntime: string;
   onOpenSettings: () => void;
+  /** 移动端抽屉是否展开 */
+  open: boolean;
+  onClose: () => void;
 }
 
-// 主导航（精简）；热点雷达/选题库/内容日历/发布中心 收进「工作台」，不占侧栏
-const NAV: { page: Page; Icon: ComponentType<{ size?: number }>; label: string }[] = [
-  { page: 'dashboard', Icon: IconDashboard, label: '工作台' },
-  { page: 'chat', Icon: IconChat, label: '对话' },
-  { page: 'skills', Icon: IconSkills, label: '技能库' },
-  { page: 'outputs', Icon: IconOutputs, label: '内容库' },
-  { page: 'accounts', Icon: IconAccounts, label: '账号' },
-  { page: 'profile', Icon: IconProfile, label: '画像' },
+interface NavItem {
+  page: Page;
+  Icon: ComponentType<{ size?: number }>;
+  label: string;
+  tone: string;
+}
+
+// 分组导航：全部能力都在侧栏可见，避免工具藏在二级导航里找不到。
+const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
+  {
+    label: '开始创作',
+    items: [
+      { page: 'dashboard', Icon: IconDashboard, label: '工作台', tone: 'teal' },
+      { page: 'chat', Icon: IconChat, label: '对话', tone: 'blue' },
+    ],
+  },
+  {
+    label: '找灵感',
+    items: [
+      { page: 'trends', Icon: IconFire, label: '热点雷达', tone: 'peach' },
+      { page: 'breakdown', Icon: IconCompetitorAnalysis, label: '爆款拆解', tone: 'lilac' },
+      { page: 'ideas', Icon: IconIdea, label: '选题库', tone: 'lemon' },
+    ],
+  },
+  {
+    label: '做与发',
+    items: [
+      { page: 'calendar', Icon: IconCalendar, label: '内容日历', tone: 'teal' },
+      { page: 'outputs', Icon: IconOutputs, label: '内容库', tone: 'blue' },
+      { page: 'publish', Icon: IconPublish, label: '发布中心', tone: 'rose' },
+    ],
+  },
+  {
+    label: '运营与系统',
+    items: [
+      { page: 'accounts', Icon: IconAccounts, label: '账号', tone: 'teal' },
+      { page: 'profile', Icon: IconProfile, label: '画像', tone: 'lilac' },
+      { page: 'skills', Icon: IconSkills, label: '技能库', tone: 'gray' },
+      { page: 'automation', Icon: IconTimer, label: '自动化', tone: 'gray' },
+    ],
+  },
 ];
+
+function runtimeLabel(runtime: string, apiDirect: boolean): string {
+  if (apiDirect || runtime === 'api') return '仅聊天模式';
+  const map: Record<string, string> = {
+    deepseek: 'DeepSeek Harness',
+    opencode: 'OpenCode',
+    codex: 'Codex',
+    hermes: 'Hermes',
+    acp: '通用 ACP',
+  };
+  return map[runtime] || '创作助手';
+}
 
 export default function Sidebar({
   currentPage,
@@ -49,7 +97,10 @@ export default function Sidebar({
   onNewChat,
   gatewayStatus,
   apiDirect,
+  agentRuntime,
   onOpenSettings,
+  open,
+  onClose,
 }: SidebarProps) {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
@@ -69,6 +120,7 @@ export default function Sidebar({
   const orphans = visible.filter((s) => s.parentSessionId && !sessions.some((p) => p.id === s.parentSessionId));
   const archived = sessions.filter((s) => s.archived);
   const childrenOf = (parentId: string) => visible.filter((s) => s.parentSessionId === parentId);
+  const hasConversations = mains.length > 0 || orphans.length > 0;
 
   // 当前停在某个旁路会话时，自动展开它的父会话，让「我在哪条支线」一目了然
   const activeParentId = sessions.find((s) => s.id === activeSessionId)?.parentSessionId;
@@ -82,6 +134,11 @@ export default function Sidebar({
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
+
+  const selectSession = (id: string) => {
+    onSessionSelect(id);
+    onClose();
+  };
 
   const renderItem = (s: ChatSession, isArchived: boolean, depth: 0 | 1 = 0) => {
     if (renamingId === s.id) {
@@ -117,7 +174,7 @@ export default function Sidebar({
       <div
         key={s.id}
         className={`session-item ${depth === 1 ? 'session-sub' : ''} ${s.id === activeSessionId ? 'active' : ''}`}
-        onClick={() => onSessionSelect(s.id)}
+        onClick={() => selectSession(s.id)}
       >
         {depth === 0 && kids.length > 0 ? (
           <button className={`session-toggle ${expanded ? 'open' : ''}`}
@@ -159,63 +216,84 @@ export default function Sidebar({
     );
   };
 
+  const statusText = gatewayStatus === 'connected'
+    ? `已连接 · ${runtimeLabel(agentRuntime, apiDirect)}`
+    : gatewayStatus === 'disconnected'
+      ? '请检查设置'
+      : '加载中…';
+
   return (
-    <div className="sidebar">
-      <div className="sidebar-header">
-        <div className="sidebar-logo">
-          <img className="sidebar-logo-icon" src="./static/easel-icon-transparent.png" alt="" />
-          <h1>Easel</h1>
-          <ThemeToggle />
-        </div>
+    <aside className={`sidebar${open ? ' open' : ''}`} aria-label="主导航">
+      <div className="brand">
+        <span className="brand-mark">
+          <img src="./static/easel-icon-transparent.png" alt="" />
+        </span>
+        <span className="brand-text">
+          <strong>Easel</strong>
+          <span>你的内容工作台</span>
+        </span>
+        <button type="button" className="sidebar-close" onClick={onClose} aria-label="关闭导航" title="关闭导航">✕</button>
       </div>
 
-      <nav className="sidebar-nav">
-        {NAV.map(({ page, Icon, label }) => (
-          <button
-            key={page}
-            className={`nav-item ${currentPage === page ? 'active' : ''}`}
-            onClick={() => onPageChange(page)}
-          >
-            <span className="nav-icon"><Icon size={18} /></span>
-            {label}
-          </button>
-        ))}
-      </nav>
+      <button type="button" className="new-chat-full" onClick={() => { onNewChat(); onClose(); }} title="新建对话">
+        <IconNewChat size={14} /> 新建对话
+      </button>
 
-      <div className="sidebar-section">
-        <div className="sidebar-section-header">
-          <span className="sidebar-section-title">对话</span>
-          <button className="new-chat-btn" onClick={onNewChat} title="新建对话">
-            <IconNewChat size={13} /> 新对话
-          </button>
-        </div>
-        {mains.map((s) => renderItem(s, false))}
-        {orphans.map((s) => renderItem(s, false))}
-
-        {archived.length > 0 && (
-          <>
-            <div className="archived-header" onClick={() => setShowArchived((v) => !v)}>
-              <span className={`archived-chevron ${showArchived ? 'open' : ''}`}><IconChevron size={12} /></span>
-              已归档 · {archived.length}
+      <div className="sidebar-scroll">
+        <nav aria-label="工作台导航">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.label} className="nav-group">
+              <div className="nav-group-label">{group.label}</div>
+              {group.items.map(({ page, Icon, label, tone }) => (
+                <button
+                  key={page}
+                  type="button"
+                  className={`wb-nav-item ${currentPage === page ? 'active' : ''}`}
+                  aria-current={currentPage === page ? 'page' : undefined}
+                  onClick={() => { onPageChange(page); onClose(); }}
+                >
+                  <span className={`nav-tile ${tone}`}><Icon size={15} /></span>
+                  <span className="nav-label">{label}</span>
+                </button>
+              ))}
             </div>
-            {showArchived && archived.map((s) => renderItem(s, true))}
-          </>
-        )}
+          ))}
+        </nav>
+
+        <div className="sidebar-conversations">
+          <div className="sidebar-section-header">
+            <span className="sidebar-section-title">最近对话</span>
+          </div>
+          {!hasConversations && (
+            <div className="sidebar-empty">还没有对话，点上面「新建对话」开始。</div>
+          )}
+          {mains.map((s) => renderItem(s, false))}
+          {orphans.map((s) => renderItem(s, false))}
+
+          {archived.length > 0 && (
+            <>
+              <div className="archived-header" onClick={() => setShowArchived((v) => !v)}>
+                <span className={`archived-chevron ${showArchived ? 'open' : ''}`}><IconChevron size={12} /></span>
+                已归档 · {archived.length}
+              </div>
+              {showArchived && archived.map((s) => renderItem(s, true))}
+            </>
+          )}
+        </div>
       </div>
 
-      {/* 派生粒度菜单已移至对话页顶部按钮（ChatPage side popover) */}
-
-      <div className="sidebar-status">
-        <span className={`status-dot ${gatewayStatus === 'connected' ? '' : 'offline'}`} />
-        <span className="sidebar-status-text">{gatewayStatus === 'connected'
-          ? (apiDirect ? '文字对话' : '创作助手')
-          : gatewayStatus === 'disconnected'
-            ? '请检查设置'
-            : '加载中…'}</span>
-        <button className="settings-gear" onClick={onOpenSettings} title="设置（模型 · 环境 · 更多）">
-          <IconGear size={13} /> 设置
+      <div className="sidebar-foot">
+        <button
+          type="button"
+          className="status-btn"
+          onClick={() => { onOpenSettings(); onClose(); }}
+          title="设置（模型 · 环境 · 更多）"
+        >
+          <span className={`status-dot ${gatewayStatus === 'connected' ? '' : 'offline'}`} />
+          <span className="sb-text">{statusText}</span>
+          <IconGear size={14} />
         </button>
       </div>
-    </div>
+    </aside>
   );
 }

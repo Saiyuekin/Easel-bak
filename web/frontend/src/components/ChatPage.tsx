@@ -1,11 +1,14 @@
 import { useState, useRef, useEffect } from 'react';
 import MessageBubble from './MessageBubble';
+import DeliverableCard from './DeliverableCard';
 import QuestionCards from './QuestionCards';
 import BrushEntry from './BrushEntry';
 import RunRecovery from './RunRecovery';
 import type { ChatSession, ChatMessage, InjectedSource, PendingInjection, StreamState } from '../lib/store';
-import { uploadFiles, adoptOversize } from '../lib/api';
-import type { UploadedFile } from '../lib/api';
+import { fetchOutputs, uploadFiles, adoptOversize } from '../lib/api';
+import type { OutputNode, UploadedFile } from '../lib/api';
+import { deriveDeliverableCard } from '../lib/deliverable';
+import type { Page } from './Sidebar';
 import { IconArrowUp, IconStop, IconPlus, IconFile, IconArrowLeft, IconSideSession } from './icons';
 
 interface ChatPageProps {
@@ -13,6 +16,8 @@ interface ChatPageProps {
   session: ChatSession;
   stream?: StreamState;          // 进行中的流式态（来自 App，切页也不丢）
   onSend: (displayText: string, attachments?: UploadedFile[]) => void;
+  onFollowUp: (prompt: string) => void;
+  onNavigate: (page: Page) => void;
   onStop: () => void;
   onResend: (
     userIndex: number,
@@ -70,12 +75,20 @@ function InjectedNote({ message, sources }: { message: ChatMessage; sources: Inj
   );
 }
 
-export default function ChatPage({ apiDirect, session, stream, onSend, onStop, onResend, onQuestionAnswered, onQuestionClosed, sideCount, onOpenSidePanel, onSelectSession, parentSessionId, pendingInjections, onSendInjectionNow, onRemoveInjection }: ChatPageProps) {
+export default function ChatPage({ apiDirect, session, stream, onSend, onFollowUp, onNavigate, onStop, onResend, onQuestionAnswered, onQuestionClosed, sideCount, onOpenSidePanel, onSelectSession, parentSessionId, pendingInjections, onSendInjectionNow, onRemoveInjection }: ChatPageProps) {
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<UploadedFile[]>([]);
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [maxMb, setMaxMb] = useState(50);
+  // 成品卡推导需要内容库元数据（标题/平台/标签）；有新回复时顺手刷新一次
+  const [outputsTree, setOutputsTree] = useState<OutputNode[]>([]);
+  const assistantCount = session.messages.filter((msg) => msg.role === 'assistant').length;
+  useEffect(() => {
+    let alive = true;
+    fetchOutputs().then((list) => { if (alive) setOutputsTree(list); }).catch(() => { /* 元数据缺失时卡片仍可渲染 */ });
+    return () => { alive = false; };
+  }, [assistantCount]);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -274,6 +287,8 @@ export default function ChatPage({ apiDirect, session, stream, onSend, onStop, o
   // ---- 对话态 ----
   const displayMessages: ChatMessage[] = [...session.messages];
   if (isStreaming) displayMessages.push({ role: 'assistant', content: stream!.content || '' });
+  let lastAssistantIndex = -1;
+  session.messages.forEach((msg, index) => { if (msg.role === 'assistant') lastAssistantIndex = index; });
 
   return (
     <div className="chat-page">
@@ -329,8 +344,35 @@ export default function ChatPage({ apiDirect, session, stream, onSend, onStop, o
                 };
               }
             }
+            const card = isFinal && msg.role === 'assistant'
+              ? deriveDeliverableCard(msg, outputsTree, {
+                forceText: Boolean(session.quickstart && i === lastAssistantIndex),
+                platform: session.quickstartPlatform,
+              })
+              : null;
             return (
               <div key={`${i}-${msg.role}`}>
+              {card ? (
+                <>
+                  <DeliverableCard
+                    card={card}
+                    latest={i === lastAssistantIndex}
+                    apiDirect={apiDirect}
+                    busy={isStreaming}
+                    onFollowUp={onFollowUp}
+                    onNavigate={onNavigate}
+                    onOpenOutput={(path) => {
+                      window.location.hash = '#/outputs/' + path.split('/').map(encodeURIComponent).join('/');
+                    }}
+                  />
+                  {(msg.activity || msg.thinking) && (
+                    <details className="thinking-block deliverable-steps">
+                      <summary>🧠 执行过程</summary>
+                      <div className="thinking-text">{msg.activity || msg.thinking}</div>
+                    </details>
+                  )}
+                </>
+              ) : (
               <MessageBubble
                 key={`${i}-${msg.role}`}
                 message={msg}
@@ -340,6 +382,7 @@ export default function ChatPage({ apiDirect, session, stream, onSend, onStop, o
                 stillWorking={live ? stream!.stillWorking : ''}
                 actions={actions}
               />
+              )}
               {!live && msg.injectedFrom && msg.injectedFrom.length > 0 && (
                 <InjectedNote message={msg} sources={msg.injectedFrom} />
               )}

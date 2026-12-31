@@ -42,6 +42,10 @@ function setup() {
     setGatewayStatus: () => {}, setApiDirect: () => {}, setAgentRuntime: () => {},
     setNeedModelSetup: () => {}, setSettingsOpen: () => {}, setShowRecommend: value => recommended.push(value),
     onboardingSeen: () => false,
+    // App.tsx 新增的首次引导/就绪状态依赖（mint=false 时仍走旧引导逻辑）
+    mint: false, fetchOutputs: () => Promise.resolve([]), loadSessions: () => [],
+    loadFirstRun: () => ({ version: 1, stage: 'done' }), saveFirstRun: () => {}, isNewUser: () => false,
+    setFirstRun: () => {}, setFirstRunOpen: () => {}, setModelConfigured: () => {},
   });
   return { status, requests, lists, cleanups, recommended, ...control };
 }

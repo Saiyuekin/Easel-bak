@@ -44,6 +44,17 @@ export interface StatusResponse {
   personas: PersonaItem[];
 }
 
+export interface HarnessPackageJob {
+  jobId: string;
+  id: string;
+  action: 'install' | 'update' | 'uninstall';
+  state: 'running' | 'ok' | 'fail';
+  lines: string[];
+  result: { id: string; state: string; detail?: string | null } | null;
+  started: number;
+  ended: number | null;
+}
+
 export interface HarnessSettingsResponse {
   runtime: string;
   models: Record<string, string>;
@@ -52,6 +63,7 @@ export interface HarnessSettingsResponse {
   codex_effort?: string;
   locked: boolean;
   agents: { id: string; label: string; protocol: string; installed: boolean; install_hint: string; installable?: boolean }[];
+  packageJob?: HarnessPackageJob | null;
 }
 
 export function fetchHarnessSettings(): Promise<HarnessSettingsResponse> {
@@ -90,6 +102,11 @@ export function updateHarness(runtime: string): Promise<{ jobId: string; id: str
 
 export function uninstallHarness(runtime: string): Promise<{ jobId: string; id: string; action: string; state: string }> {
   return request(`/api/settings/harness/${encodeURIComponent(runtime)}/uninstall`, { method: 'POST' });
+}
+
+/** 当前正在运行的底座安装/更新/卸载任务（刷新页面或 409 后用于接续轮询）。 */
+export function fetchHarnessPackageJob(): Promise<{ job: HarnessPackageJob | null }> {
+  return request('/api/settings/harness/package-job');
 }
 
 export interface HarnessVersionInfo {
@@ -1011,6 +1028,7 @@ export function fetchEnvJob(jobId: string): Promise<EnvJob> {
 
 export interface ModelRow {
   slot?: string;
+  id?: string;
   order: number;
   name: string;
   sub: string;
@@ -1035,6 +1053,7 @@ export interface ModelRow {
 }
 
 export interface ModelSaveRow {
+  id?: string;
   slot: string;
   name?: string;
   model: string;
@@ -1116,12 +1135,12 @@ export interface ModelsFetchResponse { baseUrl: string; models: string[]; fetche
  */
 export function fetchAvailableModels(
   baseUrl: string, key: string, protocol: string, slot = '',
-  name = '',
+  name = '', id = '',
 ): Promise<ModelsFetchResponse> {
   return request('/api/settings/models/available', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ baseUrl, key, protocol, slot, name }),
+    body: JSON.stringify({ baseUrl, key, protocol, slot, name, id }),
   });
 }
 

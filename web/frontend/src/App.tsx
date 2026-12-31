@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import Sidebar from './components/Sidebar';
+import SidebarClassic from './components/SidebarClassic';
 import type { Page } from './components/Sidebar';
 import ChatPage from './components/ChatPage';
 import SideSessionPanel from './components/SideSessionPanel';
@@ -8,16 +9,23 @@ import OutputsPage from './components/OutputsPage';
 import AccountsPage from './components/AccountsPage';
 import ProfilePage from './components/ProfilePage';
 import DashboardPage from './components/DashboardPage';
+import ClassicDashboardPage from './components/ClassicDashboardPage';
 import TrendsPage from './components/TrendsPage';
 import CalendarPage from './components/CalendarPage';
 import IdeasPage from './components/IdeasPage';
 import PublishPage from './components/PublishingPage';
 import BreakdownPage from './components/BreakdownPage';
 import AutomationPage from './components/AutomationPage';
+import Topbar from './components/Topbar';
+import FirstRunFlow from './components/FirstRunFlow';
+import { loadFirstRun, saveFirstRun, isNewUser } from './lib/firstRun';
+import type { FirstRunState } from './lib/firstRun';
+import { buildQuickStartPrompt } from './lib/quickstart';
 import SubNav from './components/SubNav';
 import OnboardingWizard from './components/OnboardingWizard';
 import SettingsPanel from './components/SettingsPanel';
-import { fetchStatus, fetchPersonas, streamChat, fetchLastTurn, stopChat } from './lib/api';
+import { usePreset } from './lib/theme';
+import { fetchStatus, fetchPersonas, streamChat, fetchLastTurn, stopChat, fetchOutputs } from './lib/api';
 import type { PersonaItem, UploadedFile, ChatQuestion } from './lib/api';
 import { availablePersona, parsePersonas } from './lib/personas';
 import { questionStatus } from './lib/api';
@@ -50,6 +58,8 @@ function onboardingSeen(): boolean {
 
 export default function App() {
   const [currentPage, setCurrentPage] = useState<Page>('dashboard');
+  const preset = usePreset();
+  const mint = preset === 'mint';
   const [personas, setPersonas] = useState<PersonaItem[]>([]);
   const [personasLoaded, setPersonasLoaded] = useState(false);
   const personaRequestId = useRef(0);
@@ -71,6 +81,33 @@ export default function App() {
   const [showRecommend, setShowRecommend] = useState(false);
   const [showWizard, setShowWizard] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  // 首次引导（小白优先 F1–F5）与就绪状态（mint 壳生效；暖纸保留旧引导）
+  const [firstRun, setFirstRun] = useState<FirstRunState>(() => loadFirstRun());
+  const [firstRunOpen, setFirstRunOpen] = useState(false);
+  const [modelConfigured, setModelConfigured] = useState<boolean | null>(null);
+  const [readinessError, setReadinessError] = useState(false);
+  const updateFirstRun = useCallback((patch: Partial<FirstRunState>) => {
+    setFirstRun((prev) => {
+      const next = { ...prev, ...patch };
+      saveFirstRun(next);
+      return next;
+    });
+  }, []);
+  const refreshReadiness = useCallback(() => {
+    setReadinessError(false);
+    fetchStatus().then((data) => {
+      setGatewayStatus(data.gateway ? 'connected' : 'disconnected');
+      setApiDirect(data.transport === 'api');
+      setAgentRuntime(data.runtime || 'api');
+    }).catch(() => { setGatewayStatus('disconnected'); setReadinessError(true); });
+    fetch('./api/settings/bootstrap')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((boot) => { if (boot && typeof boot.modelConfigured === 'boolean') setModelConfigured(boot.modelConfigured); })
+      .catch(() => {});
+  }, []);
+  // 页面切换时收起移动端抽屉
+  useEffect(() => { setSidebarOpen(false); }, [currentPage]);
   // 旁路会话侧面板（PulseStudio 式）：panelOpen 开关；panelSideId 为面板内打开的旁路会话（null = 列表模式）
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelSideId, setPanelSideId] = useState<string | null>(null);
@@ -198,9 +235,10 @@ export default function App() {
     const bootstrap = fetch('./api/settings/bootstrap')
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null);
+    const outputList = fetchOutputs().catch(() => null);
 
-    Promise.all([fetchStatus(), bootstrap, profileList])
-      .then(([data, boot, list]) => {
+    Promise.all([fetchStatus(), bootstrap, profileList, outputList])
+      .then(([data, boot, list, outputsNow]) => {
         if (!active) return;
         const current = personaRequestId.current === initialPersonaRequest;
         if (list === null && current) {
@@ -212,7 +250,33 @@ export default function App() {
         setGatewayStatus(data.gateway ? 'connected' : 'disconnected');
         setApiDirect(data.transport === 'api');
         setAgentRuntime(data.runtime || 'api');
+        if (boot && typeof boot.modelConfigured === 'boolean') setModelConfigured(boot.modelConfigured);
+        const listLen = (list ?? data.personas ?? []).length;
         const unconfigured = !!boot && boot.modelConfigured === false;
+        if (mint) {
+          const stored = loadFirstRun();
+          const assistantReply = loadSessions().some((s) => s.messages.some((m) => m.role === 'assistant'));
+          const fresh = isNewUser({
+            personas: listLen ? [1] : [],
+            outputs: outputsNow ?? [],
+            hasAssistantReply: assistantReply,
+            onboardingSeen: onboardingSeen() || stored.stage !== 'welcome',
+          });
+          if (stored.stage === 'welcome') {
+            if (fresh) {
+              setFirstRun(stored);
+              setFirstRunOpen(true);
+            } else {
+              const done = { ...stored, stage: 'done' as const };
+              saveFirstRun(done);
+              setFirstRun(done);
+            }
+          } else {
+            setFirstRun(stored);
+            setFirstRunOpen(stored.stage === 'readiness' || stored.stage === 'persona' || stored.stage === 'quickstart');
+          }
+          return;
+        }
         if (unconfigured) {
           // 直接打开设置面板（它默认就停在「模型配置 · 对话」页）
           setNeedModelSetup(true);
@@ -220,7 +284,7 @@ export default function App() {
           return;
         }
         // 首次使用：没有任何个性化画像 且 未看过引导 → 推荐配置
-        if (current && (list ?? data.personas ?? []).length === 0 && !onboardingSeen()) {
+        if (current && listLen === 0 && !onboardingSeen()) {
           setShowRecommend(true);
         }
       })
@@ -228,7 +292,7 @@ export default function App() {
         if (active) setGatewayStatus('disconnected');
       });
     return () => { active = false; invalidateProfiles(); };
-  }, [refreshPersonas]);
+  }, [refreshPersonas, mint]);
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) || null;
 
@@ -637,6 +701,43 @@ export default function App() {
     sendUserAndStream(ns.id, prompt);
   }, [selectedPersona, sendUserAndStream]);
 
+  // 首次引导 F4：用向导里的平台/主题新建会话并发送 prompt
+  const handleStartQuickStart = useCallback((_platformId: string, platformLabelText: string, topic: string) => {
+    const prompt = buildQuickStartPrompt(platformLabelText, topic);
+    const ns = createSession(selectedPersona || undefined);
+    ns.quickstart = true;
+    ns.quickstartPlatform = platformLabelText;
+    setSessions((prev) => { const updated = [ns, ...prev]; saveSessions(updated); return updated; });
+    setActiveSessionId(ns.id);
+    setCurrentPage('chat');
+    updateFirstRun({ stage: 'chatting', quickstartPlatform: platformLabelText });
+    setFirstRunOpen(false);
+    sendUserAndStream(ns.id, prompt);
+  }, [selectedPersona, sendUserAndStream, updateFirstRun]);
+
+  // 成品卡改写/追问：在当前会话追加一条用户消息并继续流式生成
+  const handleFollowUp = useCallback((sessionId: string, prompt: string) => {
+    sendUserAndStream(sessionId, prompt);
+  }, [sendUserAndStream]);
+
+  const handleQuickProfileBuilt = useCallback((name: string) => {
+    refreshPersonas().then((list) => { if (list !== null) setSelectedPersona(name); }).catch(() => {});
+    updateFirstRun({ stage: 'quickstart' });
+  }, [refreshPersonas, updateFirstRun]);
+
+  const closeFirstRun = useCallback(() => {
+    updateFirstRun({ stage: 'done' });
+    setFirstRunOpen(false);
+  }, [updateFirstRun]);
+
+  // F5：首条内容完成 → 标记首次引导完成并展示一次提示条
+  useEffect(() => {
+    if (!mint || firstRun.stage !== 'chatting' || firstRun.firstDone) return;
+    if (sessions.some((s) => s.messages.some((m) => m.role === 'assistant'))) {
+      updateFirstRun({ stage: 'done', firstDone: true });
+    }
+  }, [mint, firstRun.stage, firstRun.firstDone, sessions, updateFirstRun]);
+
   const handleStopStream = useCallback((sessionId: string) => {
     const pending = finalizers.current.get(sessionId);
     if (pending) { pending.finish(); return; }
@@ -867,6 +968,8 @@ export default function App() {
   const handleProfileCreated = useCallback((name: string) => {
     localStorage.setItem(ONBOARDING_SEEN_KEY, '1');
     setShowWizard(false);
+    setFirstRunOpen(false);
+    updateFirstRun({ stage: 'done' });
     refreshPersonas().then((list) => {
       if (list === null) return;
       setSelectedPersona(name);
@@ -880,7 +983,7 @@ export default function App() {
       setActiveSessionId(newSession.id);
       setCurrentPage('profile');
     }).catch(() => {});
-  }, [refreshPersonas]);
+  }, [refreshPersonas, updateFirstRun]);
 
   // 画像删除完成：刷新列表 + 若删的是当前选中的则清空选择
   const handleProfileDeleted = useCallback((name: string) => {
@@ -917,8 +1020,23 @@ export default function App() {
   const renderPage = () => {
     switch (currentPage) {
       case 'dashboard':
-        return (
+        return mint ? (
           <DashboardPage
+            persona={selectedPersona}
+            gatewayStatus={gatewayStatus}
+            apiDirect={apiDirect}
+            agentRuntime={agentRuntime}
+            onNavigate={setCurrentPage}
+            onUseTopic={handleUseTopic}
+            onNewChat={handleNewChat}
+            modelConfigured={modelConfigured}
+            personaSkipped={Boolean(firstRun.personaSkipped)}
+            onOpenFirstRun={(stage) => { updateFirstRun({ stage }); setFirstRunOpen(true); }}
+            hasPersona={personas.length > 0}
+            hasReply={sessions.some((s) => s.messages.some((m) => m.role === 'assistant'))}
+          />
+        ) : (
+          <ClassicDashboardPage
             persona={selectedPersona}
             gatewayStatus={gatewayStatus}
             apiDirect={apiDirect}
@@ -942,6 +1060,8 @@ export default function App() {
             session={activeSession}
             stream={streams[activeSession.id]}
             onSend={(displayText, attachments) => handleSendMessage(activeSession.id, displayText, attachments)}
+            onFollowUp={(prompt) => handleFollowUp(activeSession.id, prompt)}
+            onNavigate={setCurrentPage}
             onStop={() => handleStopStream(activeSession.id)}
             onResend={(userIndex, displayText, attachments, legacyAgentText) => handleResend(
               activeSession.id, userIndex, displayText, attachments, legacyAgentText,
@@ -1030,34 +1150,115 @@ export default function App() {
   }, [activeSessionId]);
 
   return (
-    <div className="app-layout">
-      <Sidebar
-        currentPage={currentPage}
-        onPageChange={setCurrentPage}
-        sessions={sessions}
-        activeSessionId={activeSessionId}
-        onSessionSelect={handleSessionSelect}
-        onSessionDelete={handleSessionDelete}
-        onSessionRename={handleSessionRename}
-        onSessionArchive={handleSessionArchive}
-        onNewChat={handleNewChat}
-        gatewayStatus={gatewayStatus}
-        apiDirect={apiDirect}
-        agentRuntime={agentRuntime}
-        onOpenSettings={() => setSettingsOpen(true)}
-      />
-      <main className="main-content">
-        {sessionSaveError && <div className="notice-error" role="alert">会话未能写入浏览器存储，内容仍保留在当前页面。请检查存储空间或权限。<button className="btn btn-sm" onClick={() => setSessionSaveError(false)}>关闭提示</button></div>}
-        {(['trends', 'ideas', 'calendar', 'publish', 'breakdown', 'automation'] as Page[]).includes(currentPage) && (
-          <SubNav current={currentPage} onNavigate={setCurrentPage} />
-        )}
-        <div className="page-host">
-          {renderPage()}
-        </div>
-      </main>
+    <div className={`app-layout preset-${preset}`}>
+      {mint ? (
+        <>
+          <Sidebar
+            currentPage={currentPage}
+            onPageChange={setCurrentPage}
+            sessions={sessions}
+            activeSessionId={activeSessionId}
+            onSessionSelect={handleSessionSelect}
+            onSessionDelete={handleSessionDelete}
+            onSessionRename={handleSessionRename}
+            onSessionArchive={handleSessionArchive}
+            onNewChat={handleNewChat}
+            gatewayStatus={gatewayStatus}
+            apiDirect={apiDirect}
+            agentRuntime={agentRuntime}
+            onOpenSettings={() => setSettingsOpen(true)}
+            open={sidebarOpen}
+            onClose={() => setSidebarOpen(false)}
+          />
+          <div
+            className={`sidebar-overlay${sidebarOpen ? ' show' : ''}`}
+            onClick={() => setSidebarOpen(false)}
+            aria-hidden="true"
+          />
+          <main className="main-content">
+            <Topbar
+              currentPage={currentPage}
+              onOpenSidebar={() => setSidebarOpen(true)}
+              onNewChat={handleNewChat}
+              onOpenSettings={() => setSettingsOpen(true)}
+              gatewayStatus={gatewayStatus}
+              apiDirect={apiDirect}
+              agentRuntime={agentRuntime}
+            />
+            {sessionSaveError && <div className="notice-error" role="alert">会话未能写入浏览器存储，内容仍保留在当前页面。请检查存储空间或权限。<button className="btn btn-sm" onClick={() => setSessionSaveError(false)}>关闭提示</button></div>}
+            {firstRun.firstDone && !firstRun.f5Dismissed && currentPage === 'chat' && (
+              <div className="fr-done-banner" role="status">
+                <span>🎉 第一条内容做好了！新手任务又完成了 1 件</span>
+                <button type="button" className="btn btn-sm" onClick={() => setCurrentPage('dashboard')}>看我的清单</button>
+                <button type="button" className="btn btn-sm" onClick={() => setCurrentPage('calendar')}>存进日历</button>
+                <button type="button" className="wb-link-btn muted" onClick={() => updateFirstRun({ f5Dismissed: true })} aria-label="关闭提示">×</button>
+              </div>
+            )}
+            <div className="page-host">
+              {renderPage()}
+            </div>
+          </main>
+        </>
+      ) : (
+        <>
+          <SidebarClassic
+            currentPage={currentPage}
+            onPageChange={setCurrentPage}
+            sessions={sessions}
+            activeSessionId={activeSessionId}
+            onSessionSelect={handleSessionSelect}
+            onSessionDelete={handleSessionDelete}
+            onSessionRename={handleSessionRename}
+            onSessionArchive={handleSessionArchive}
+            onNewChat={handleNewChat}
+            gatewayStatus={gatewayStatus}
+            apiDirect={apiDirect}
+            agentRuntime={agentRuntime}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
+          <main className="main-content">
+            {sessionSaveError && <div className="notice-error" role="alert">会话未能写入浏览器存储，内容仍保留在当前页面。请检查存储空间或权限。<button className="btn btn-sm" onClick={() => setSessionSaveError(false)}>关闭提示</button></div>}
+            {(['trends', 'ideas', 'calendar', 'publish', 'breakdown', 'automation'] as Page[]).includes(currentPage) && (
+              <SubNav current={currentPage} onNavigate={setCurrentPage} />
+            )}
+            <div className="page-host">
+              {renderPage()}
+            </div>
+          </main>
+        </>
+      )}
 
-      {/* 首次使用：推荐配置画像 */}
-      {showRecommend && (
+      {/* 首次使用：欢迎 + 推荐配置画像（薄荷绿办公风用新版；Easel 暖纸保持原版） */}
+      {showRecommend && (mint ? (
+        <div className="overlay">
+          <div className="modal wb-welcome" role="dialog" aria-modal="true" aria-label="欢迎来到 Easel">
+            <div className="wb-welcome-mark" aria-hidden="true">
+              <img src="./static/easel-icon-transparent.png" alt="" />
+            </div>
+            <h2>欢迎来到 Easel</h2>
+            <p className="wb-welcome-sub">你的内容工作台：从选题、创作到发布，一步步帮你把想法做成成品。</p>
+            <div className="wb-welcome-path">
+              <div className="wb-welcome-step">
+                <span className="num">1</span>
+                <span><b>3 分钟建立账号画像</b><small>回答三个问题，之后的内容会更像你</small></span>
+              </div>
+              <div className="wb-welcome-step">
+                <span className="num">2</span>
+                <span><b>直接说你想做什么</b><small>热点、选题、文案、配图，都能一句话开始</small></span>
+              </div>
+              <div className="wb-welcome-step">
+                <span className="num">3</span>
+                <span><b>收下成品，排期发布</b><small>内容自动归档到内容库，可排期、可多平台适配</small></span>
+              </div>
+            </div>
+            <div className="wb-welcome-actions">
+              <button className="btn" onClick={dismissRecommend}>先用通用模式</button>
+              <button className="btn btn-primary" onClick={openWizard}>开始配置画像</button>
+            </div>
+            <div className="wb-welcome-foot">大约 2 分钟 · 也可以先逛逛，之后随时在画像页补配</div>
+          </div>
+        </div>
+      ) : (
         <div className="overlay">
           <div className="modal" style={{ width: 420, maxWidth: '100%', textAlign: 'center' }}>
             <div style={{ fontSize: 40 }}>👋</div>
@@ -1072,7 +1273,7 @@ export default function App() {
             </div>
           </div>
         </div>
-      )}
+      ))}
 
       {/* 画像配置向导 */}
       {showWizard && (
@@ -1080,6 +1281,24 @@ export default function App() {
       )}
 
       {/* 设置（统一入口：模型配置 · 环境安装 · 更多设置） */}
+      {firstRunOpen && mint && (
+        <FirstRunFlow
+          state={firstRun}
+          gatewayStatus={gatewayStatus}
+          apiDirect={apiDirect}
+          modelConfigured={modelConfigured}
+          hasPersona={personas.length > 0}
+          readinessError={readinessError}
+          onStateChange={updateFirstRun}
+          onClose={closeFirstRun}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onRefreshStatus={refreshReadiness}
+          onProfileBuilt={handleQuickProfileBuilt}
+          onOpenFullWizard={() => { setFirstRunOpen(false); setShowWizard(true); }}
+          onStartQuickStart={handleStartQuickStart}
+        />
+      )}
+
       {settingsOpen && (
         <SettingsPanel
           banner={needModelSetup
@@ -1088,11 +1307,7 @@ export default function App() {
           onClose={() => {
             setSettingsOpen(false);
             setNeedModelSetup(false);
-            void fetchStatus().then((data) => {
-              setApiDirect(data.transport === 'api');
-              setAgentRuntime(data.runtime || 'openclaw');
-              setGatewayStatus(data.gateway ? 'connected' : 'disconnected');
-            }).catch(() => setGatewayStatus('disconnected'));
+            refreshReadiness();
           }}
         />
       )}
