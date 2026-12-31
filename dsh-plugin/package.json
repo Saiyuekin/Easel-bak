@@ -1,0 +1,58 @@
+{
+  "name": "dsh-plugin-easel",
+  "version": "0.1.0",
+  "description": "Easel 内容运营工作台插件：把 Easel 的频道账号、内容日历、热点发现、选题、发布与复盘工具接入 DeepSeek Harness（dsh）。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "lib/",
+    "skills/",
+    "scripts/",
+    "locale/",
+    "registry/",
+    "cordis.patch.yml",
+    "easel.preset.yml",
+    "README.md"
+  ],
+  "engines": {
+    "dsh": ">=0.4.0-rc.1 <0.5.0",
+    "node": ">=20"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": [
+        "./cordis.patch.yml",
+        "./easel.preset.yml"
+      ]
+    }
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": "~3.21.0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    }
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Saiyuekin/Easel.git",
+    "directory": "dsh-plugin"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "easel",
+    "content",
+    "social-media"
+  ]
+}

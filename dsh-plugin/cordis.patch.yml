@@ -1,0 +1,10 @@
+# Easel（dsh-plugin-easel）bundle patch。
+# 只插入自己的插件行：宿主插件负责 Engine 连接、全量领域工具、审批门禁、
+# 技能提供方与媒体代理路由；preset-easel 在 easel.preset.yml 中声明。
+- insert:
+    - id: easel-host
+      name: dsh-plugin-easel
+      config:
+        engineUrl: http://127.0.0.1:7860
+        easelRoot: !!js process.env.EASEL_ROOT || ''
+        timeoutMs: 30000

@@ -38,11 +38,20 @@ def _read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+_PAGE_LLM_KEYS = ("EASEL_DIRECT_API_BASE_URL", "EASEL_DIRECT_API_MODEL", "EASEL_DIRECT_API_KEY")
+
+
 def _build_env(root: Path) -> dict[str, str]:
     from easel.runtime_env import proxy_environment
 
-    env = _read_env_file(root / ".env")
+    dotenv = _read_env_file(root / ".env")
+    env = dict(dotenv)
     env.update(os.environ)
+    # 页面保存的 LLM 配置写入 .env；systemd EnvironmentFile 启动时已把旧值复制进
+    # 调度器/本进程环境，若继续让 os.environ 优先，保存后自动化仍会用旧模型。
+    for key in _PAGE_LLM_KEYS:
+        if key in dotenv:
+            env[key] = dotenv[key]
     env = proxy_environment(env, "localhost,127.0.0.1,10.*", env_file=root / ".env")
     env["EASEL_ROOT"] = str(root)
     env["EASEL_PUBLISH_MODE"] = "manual"  # background runs never auto-publish

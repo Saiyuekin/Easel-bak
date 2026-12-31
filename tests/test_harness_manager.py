@@ -387,3 +387,49 @@ def test_package_endpoint_rejects_concurrent_job(monkeypatch, tmp_path):
             assert response.status_code == 409
     finally:
         web._HARNESS_PKG_LOCK.release()
+
+
+def test_active_package_job_is_exposed_and_cleared(monkeypatch, tmp_path):
+    import web.app as web
+    from easel.harnesses import manager as mgr
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def fake_install(runtime, root=None, log=None):
+        assert runtime == "deepseek" and root == web.PROJECT_ROOT
+        if log:
+            log("正在安装测试包")
+        started.set()
+        assert release.wait(5)
+        return True
+
+    monkeypatch.setattr(mgr, "install_runtime", fake_install)
+    job_id = ""
+    with _client(monkeypatch, tmp_path) as client:
+        try:
+            response = client.post("/api/settings/harness/deepseek/install")
+            assert response.status_code == 200
+            job_id = response.json()["jobId"]
+            assert started.wait(2)
+            active = client.get("/api/settings/harness").json()["packageJob"]
+            assert active["jobId"] == job_id
+            assert active["id"] == "deepseek" and active["action"] == "install"
+            assert active["state"] == "running" and "正在安装测试包" in active["lines"]
+            assert client.get("/api/settings/harness/package-job").json()["job"]["jobId"] == job_id
+            concurrent = client.post("/api/settings/harness/deepseek/install")
+            assert concurrent.status_code == 409
+            assert "正在进行" in concurrent.json()["detail"]
+        finally:
+            release.set()
+        if job_id:
+            job = _wait_job(client, job_id)
+            assert job["state"] == "ok"
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                if client.get("/api/settings/harness/package-job").json()["job"] is None:
+                    break
+                time.sleep(0.02)
+            assert client.get("/api/settings/harness/package-job").json()["job"] is None
+    assert web._HARNESS_PKG_LOCK.acquire(blocking=False)
+    web._HARNESS_PKG_LOCK.release()

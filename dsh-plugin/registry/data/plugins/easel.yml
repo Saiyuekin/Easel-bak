@@ -1,0 +1,6 @@
+url: https://github.com/Saiyuekin/Easel/tree/deepseek/dsh-plugin
+name: Saiyuekin/Easel#dsh-plugin-easel
+category: tools
+description:
+  en: 'Easel content operations workbench: channel accounts, content calendar, trend discovery, ideas, content library, publishing and analytics as DeepSeek Harness tools.'
+  zh: 'Easel 内容运营工作台：我的频道、内容日历、热点发现、选题、内容库、多平台发布与数据复盘，以 DeepSeek Harness 插件形式接入。'

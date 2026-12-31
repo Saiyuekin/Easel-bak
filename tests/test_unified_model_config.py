@@ -168,3 +168,155 @@ def test_deepseek_keyless_unified_config_self_tests(sandbox, monkeypatch):
     })
     assert response.status_code == 200, response.text
     assert response.json()["models"] == ["m1", "m2"]
+
+
+def test_save_applies_immediately_when_process_env_mirrors_dotenv(sandbox):
+    """systemd EnvironmentFile 会把 .env 旧值复制进进程环境；页面保存仍须成功且立即生效。"""
+    import os
+
+    keys = {
+        "EASEL_DIRECT_API_BASE_URL": BASE,
+        "EASEL_DIRECT_API_MODEL": "gateway-model",
+        "EASEL_DIRECT_API_KEY": "gateway-secret",
+    }
+    saved = {name: os.environ.get(name) for name in keys}
+    os.environ.update(keys)
+    try:
+        response = sandbox.post("/api/settings/models/save", json={
+            "channel": "chat",
+            "rows": [{"slot": "direct-api", "baseUrl": BASE,
+                      "model": "new-model", "key": "new-secret"}],
+        })
+        assert response.status_code == 200, response.text
+        assert response.json()["channels"]["chat"]["rows"][0]["model"] == "new-model"
+
+        text = web.ENV_FILE.read_text(encoding="utf-8")
+        assert "EASEL_DIRECT_API_MODEL=new-model" in text
+        assert "EASEL_DIRECT_API_KEY=new-secret" in text
+
+        # 旧进程环境副本已清理：后续每次读取立即拿到新配置，无需重启服务。
+        from easel.direct_api import read_settings
+        settings = read_settings(web.ENV_FILE)
+        assert settings["EASEL_DIRECT_API_MODEL"] == "new-model"
+        assert settings["EASEL_DIRECT_API_KEY"] == "new-secret"
+        assert all(name not in os.environ for name in keys)
+
+        patch = web.OUTPUTS_DIR / "_harness" / "dsh-model.patch.yml"
+        assert "new-model" in patch.read_text(encoding="utf-8")
+
+        # 再次保存仍可成功（不会被残留的旧进程环境挡住）。
+        again = sandbox.post("/api/settings/models/save", json={
+            "channel": "chat",
+            "rows": [{"slot": "direct-api", "baseUrl": BASE, "model": "third-model"}],
+        })
+        assert again.status_code == 200, again.text
+        assert "third-model" in patch.read_text(encoding="utf-8")
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+def test_multiple_llm_profiles_switch_primary_and_apply_immediately(sandbox):
+    from easel.direct_api import read_settings
+
+    response = sandbox.post("/api/settings/models/save", json={
+        "channel": "chat",
+        "rows": [
+            {"slot": "direct-api", "baseUrl": BASE, "model": "primary-model",
+             "key": "primary-secret", "primary": True},
+            {"slot": "llm", "id": "llm-backup", "name": "备用网关",
+             "baseUrl": "https://backup.example/v1", "model": "backup-model",
+             "key": "backup-secret", "primary": False},
+        ],
+    })
+    assert response.status_code == 200, response.text
+    rows = response.json()["channels"]["chat"]["rows"]
+    assert [row["id"] for row in rows] == ["default", "llm-backup"]
+    assert [row["slot"] for row in rows] == ["direct-api", "llm"]
+    assert [row["role"] for row in rows] == ["主", "备"]
+    assert "backup-secret" not in response.text and rows[1]["keyMasked"]
+    assert read_settings(web.ENV_FILE)["EASEL_DIRECT_API_MODEL"] == "primary-model"
+
+    patch = web.OUTPUTS_DIR / "_harness" / "dsh-model.patch.yml"
+    assert "primary-model" in patch.read_text(encoding="utf-8")
+
+    # Switch primary to the backup profile without re-entering its stored key.
+    response = sandbox.post("/api/settings/models/save", json={
+        "channel": "chat",
+        "rows": [
+            {"slot": "direct-api", "id": "default", "baseUrl": BASE,
+             "model": "primary-model", "primary": False},
+            {"slot": "llm", "id": "llm-backup", "name": "备用网关",
+             "baseUrl": "https://backup.example/v1", "model": "backup-model", "primary": True},
+        ],
+    })
+    assert response.status_code == 200, response.text
+    assert [row["role"] for row in response.json()["channels"]["chat"]["rows"]] == ["备", "主"]
+    env = read_settings(web.ENV_FILE)
+    assert env["EASEL_DIRECT_API_BASE_URL"] == "https://backup.example/v1"
+    assert env["EASEL_DIRECT_API_MODEL"] == "backup-model"
+    assert env["EASEL_DIRECT_API_KEY"] == "backup-secret"
+    patch_text = patch.read_text(encoding="utf-8")
+    assert "backup-model" in patch_text and "https://backup.example/v1" in patch_text
+    assert "backup-secret" not in patch_text and "backup-secret" not in response.text
+
+    # Switch back: the default profile's own key is preserved.
+    response = sandbox.post("/api/settings/models/save", json={
+        "channel": "chat",
+        "rows": [
+            {"slot": "direct-api", "id": "default", "baseUrl": BASE,
+             "model": "primary-model", "primary": True},
+            {"slot": "llm", "id": "llm-backup", "name": "备用网关",
+             "baseUrl": "https://backup.example/v1", "model": "backup-model", "primary": False},
+        ],
+    })
+    assert response.status_code == 200, response.text
+    env = read_settings(web.ENV_FILE)
+    assert env["EASEL_DIRECT_API_MODEL"] == "primary-model"
+    assert env["EASEL_DIRECT_API_KEY"] == "primary-secret"
+
+    # Re-pointing a stored backup to a new Base URL without a new key is rejected atomically.
+    before = web.ENV_FILE.read_text(encoding="utf-8")
+    blocked = sandbox.post("/api/settings/models/save", json={
+        "channel": "chat",
+        "rows": [
+            {"slot": "direct-api", "id": "default", "baseUrl": BASE,
+             "model": "primary-model", "primary": True},
+            {"slot": "llm", "id": "llm-backup", "name": "备用网关",
+             "baseUrl": "https://other.example/v1", "model": "backup-model", "primary": False},
+        ],
+    })
+    assert blocked.status_code == 400
+    assert web.ENV_FILE.read_text(encoding="utf-8") == before
+
+
+def test_multiple_llm_profiles_selftest_and_model_listing(sandbox, monkeypatch):
+    response = sandbox.post("/api/settings/models/save", json={
+        "channel": "chat",
+        "rows": [
+            {"slot": "direct-api", "baseUrl": BASE, "model": "primary-model",
+             "key": "primary-secret", "primary": True},
+            {"slot": "llm", "id": "llm-backup", "name": "备用网关",
+             "baseUrl": "https://backup.example/v1", "model": "backup-model",
+             "key": "backup-secret", "primary": False},
+        ],
+    })
+    assert response.status_code == 200, response.text
+
+    seen = _capture_requests(monkeypatch)
+    response = sandbox.post("/api/settings/models/selftest", json={"channel": "chat"})
+    assert response.status_code == 200, response.text
+    assert len(response.json()["results"]) == 2
+    headers_by_url = {url: headers for url, headers in seen}
+    assert headers_by_url[BASE + "/models"].get("authorization") == "Bearer primary-secret"
+    assert headers_by_url["https://backup.example/v1/models"].get("authorization") == "Bearer backup-secret"
+
+    seen.clear()
+    response = sandbox.post("/api/settings/models/available", json={
+        "slot": "llm", "id": "llm-backup", "baseUrl": "https://backup.example/v1"})
+    assert response.status_code == 200, response.text
+    assert seen[0][0] == "https://backup.example/v1/models"
+    assert seen[0][1].get("authorization") == "Bearer backup-secret"

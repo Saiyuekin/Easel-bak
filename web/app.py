@@ -664,6 +664,22 @@ def _read_env() -> dict[str, str]:
     return result
 
 
+def _dotenv_plain_value(name: str) -> str:
+    return (_read_env().get(name) or '').strip().strip("\"'")
+
+
+def _env_pinned_by_process(name: str) -> bool:
+    """进程环境是否显式覆盖 .env。
+
+    systemd 的 EnvironmentFile=.env 会在启动时把 .env 的值原样复制进进程环境，
+    这类同值副本不是外部覆盖；页面保存写入 .env 后必须继续可用，否则每次保存都会
+    误报「运行环境已指定」或读到旧配置。
+    """
+    if name not in os.environ:
+        return False
+    return (os.environ.get(name) or '').strip() != _dotenv_plain_value(name)
+
+
 def _is_set(val: str | None) -> bool:
     """非空且非占位符才算真正配置了。"""
     if not val or not val.strip():
@@ -816,14 +832,21 @@ def _chat_backend(session_id: str | None) -> str:
 
 def _model_target_allowed(base: str, slot: str = "") -> bool:
     # Trust only the exact gateway configured by the user, not arbitrary private URLs.
-    settings = read_settings(ENV_FILE)
-    configured = settings.get("EASEL_DIRECT_API_BASE_URL", "").strip().rstrip("/")
-    if slot == "direct-api" and _unified_model_runtime() and base.rstrip("/") == configured:
-        try:
-            api_config(settings, require_model=False)
-            return True
-        except DirectAPIError:
-            return False
+    if slot in ("direct-api", "llm") and _unified_model_runtime():
+        profiles, _ = _llm_profiles()
+        for profile in profiles:
+            profile_slot = "direct-api" if profile["id"] == "default" else "llm"
+            if slot != profile_slot or not profile.get("baseUrl"):
+                continue
+            if base.rstrip("/") != profile["baseUrl"].rstrip("/"):
+                continue
+            try:
+                api_config({"EASEL_DIRECT_API_BASE_URL": profile["baseUrl"],
+                            "EASEL_DIRECT_API_MODEL": profile.get("model", ""),
+                            "EASEL_DIRECT_API_KEY": profile.get("key", "")}, require_model=False)
+                return True
+            except DirectAPIError:
+                return False
     return _ssrf_safe(base)
 
 
@@ -860,6 +883,10 @@ def _write_env(updates: dict[str, str]) -> None:
     tmp = ENV_FILE.with_suffix('.env.tmp')
     tmp.write_text('\n'.join(out) + '\n', encoding='utf-8')
     tmp.replace(ENV_FILE)
+    # 页面保存后以 .env 为生效来源：清掉进程环境里启动时注入的旧值副本，
+    # 否则子进程/后续读取仍会优先拿到旧配置，页面修改不能即时生效。
+    for key in updates:
+        os.environ.pop(key, None)
 
 
 def _api_spec_status(skill: str, env: dict[str, str]) -> dict:
@@ -1432,37 +1459,202 @@ def _mask_key(v: str) -> str:
     return f"«{v[:5]}…{v[-4:]}»" if len(v) > 14 else "«已配置»"
 
 
+_LLM_STORE_NAME = "llm.json"
+_LLM_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def _llm_store_path() -> Path:
+    return OUTPUTS_DIR / "_harness" / _LLM_STORE_NAME
+
+
+def _llm_default_profile() -> dict:
+    env = read_settings(ENV_FILE)
+    return {"id": "default", "name": "默认 LLM",
+            "baseUrl": (env.get("EASEL_DIRECT_API_BASE_URL") or "").strip().rstrip("/"),
+            "model": (env.get("EASEL_DIRECT_API_MODEL") or "").strip(),
+            "key": (env.get("EASEL_DIRECT_API_KEY") or "").strip()}
+
+
+def _llm_profiles() -> tuple[list[dict], str]:
+    """页面管理的 LLM 配置列表与主配置 id；无持久化文件时从 .env 种子化。"""
+    path = _llm_store_path()
+    data: dict = {}
+    if path.is_file():
+        try:
+            data = harness_store.read_json(path)
+        except HarnessError:
+            data = {}
+    profiles: list[dict] = []
+    raw = data.get("profiles") if isinstance(data, dict) else None
+    if isinstance(raw, list):
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            pid = str(item.get("id") or "").strip()
+            if not pid or not _LLM_ID_RE.fullmatch(pid):
+                continue
+            profiles.append({
+                "id": pid,
+                "name": (str(item.get("name") or pid).strip() or pid)[:80],
+                "baseUrl": str(item.get("baseUrl") or "").strip().rstrip("/"),
+                "model": str(item.get("model") or "").strip(),
+                "key": str(item.get("key") or "").strip(),
+            })
+    if not profiles:
+        return [_llm_default_profile()], "default"
+    ids = {profile["id"] for profile in profiles}
+    primary = str(data.get("primary") or "").strip() if isinstance(data, dict) else ""
+    if primary not in ids:
+        primary = profiles[0]["id"]
+    return profiles, primary
+
+
+def _save_llm_profiles(profiles: list[dict], primary: str) -> None:
+    harness_store.write_json(_llm_store_path(),
+                             {"version": 1, "profiles": profiles, "primary": primary})
+
+
+def _llm_profile_valid(profile: dict) -> bool:
+    try:
+        api_config({"EASEL_DIRECT_API_BASE_URL": profile.get("baseUrl", ""),
+                    "EASEL_DIRECT_API_MODEL": profile.get("model", ""),
+                    "EASEL_DIRECT_API_KEY": profile.get("key", "")})
+        return True
+    except DirectAPIError:
+        return False
+
+
+def _llm_configured_bases() -> set[str]:
+    profiles, _ = _llm_profiles()
+    return {profile["baseUrl"].rstrip("/") for profile in profiles if profile.get("baseUrl")}
+
+
+def _llm_profile_row(profile: dict, order: int, primary: str, selected: str) -> dict:
+    if profile["id"] == "default":
+        slot = "direct-api"
+        name = "统一模型配置" if selected == "deepseek" else "本地 / 内网 API 直连"
+        sub = "同步到 DeepSeek Harness" if selected == "deepseek" else "独立直连配置"
+    else:
+        slot = "llm"
+        name = profile.get("name") or "LLM"
+        sub = "自定义 LLM"
+    return {
+        "slot": slot, "id": profile["id"], "order": order, "name": name, "sub": sub,
+        "type": "openai", "model": profile.get("model", ""),
+        "baseUrl": profile.get("baseUrl", ""),
+        "keyMasked": _mask_key(profile.get("key", "")),
+        "role": "主" if profile["id"] == primary else "备",
+        "result": "已配置" if _llm_profile_valid(profile) else "缺配置",
+    }
+
+
+def _save_chat_llm_rows(rows: list) -> dict:
+    """保存多 LLM 配置：主配置同步写入 .env 镜像，供直连/dsh/CLI 立即使用。"""
+    runtime = _harness_settings()["runtime"]
+    profiles, previous_primary = _llm_profiles()
+    existing = {profile["id"]: profile for profile in profiles}
+    seen_ids: set[str] = set()
+    new_profiles: list[dict] = []
+    primary_candidates: list[str] = []
+    for index, row in enumerate(rows):
+        slot = (row.slot or "").strip()
+        if slot not in ("direct-api", "llm"):
+            raise HTTPException(400, "不支持的 LLM 配置行")
+        if slot == "direct-api":
+            pid = "default"
+        else:
+            pid = (row.id or "").strip()
+            if not _LLM_ID_RE.fullmatch(pid) or pid == "default":
+                name_key = (row.name or "").strip()
+                matched = next((profile["id"] for profile in profiles
+                                if profile["id"] != "default" and profile["name"] == name_key), "")
+                pid = matched or f"llm-{uuid.uuid4().hex[:8]}"
+        if pid in seen_ids:
+            raise HTTPException(400, "LLM 配置重复")
+        seen_ids.add(pid)
+        old = existing.get(pid, {})
+        raw_base = (row.baseUrl or "").strip().rstrip("/")
+        base = raw_base or old.get("baseUrl", "")
+        model = (row.model or "").strip() or old.get("model", "")
+        key = (row.key or "").strip()
+        stale_key = old.get("key", "")
+        if stale_key and raw_base and base != old.get("baseUrl", ""):
+            if not key:
+                raise HTTPException(400, f"更换 Base URL 时必须重新填写 API Key（{old.get('name', pid)}）")
+        if not key:
+            key = stale_key
+        if not base or not model:
+            raise HTTPException(400, "请填写 Base URL 和模型名")
+        if not _valid_base_url(base):
+            raise HTTPException(400, f"Base URL 需是合法的 http(s):// 地址：{base[:60]}")
+        if any(character.isspace() for character in key):
+            raise HTTPException(400, "API Key 不能包含空白字符")
+        if len(model) > 120 or len(base) > 300 or len(key) > 400:
+            raise HTTPException(400, "字段过长，请检查")
+        from easel.model_config import validate_model_ref
+        try:
+            validate_model_ref(model)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from None
+        name = (row.name or "").strip() if slot == "llm" else ""
+        if any(ord(character) < 32 for character in name):
+            raise HTTPException(400, "配置名称不能包含控制字符")
+        name = (name or old.get("name") or
+                ("默认 LLM" if pid == "default" else f"LLM {index + 1}"))[:80]
+        try:
+            api_config({"EASEL_DIRECT_API_BASE_URL": base, "EASEL_DIRECT_API_MODEL": model,
+                        "EASEL_DIRECT_API_KEY": key})
+        except DirectAPIError as error:
+            raise HTTPException(400, str(error)) from None
+        new_profiles.append({"id": pid, "name": name, "baseUrl": base, "model": model, "key": key})
+        if getattr(row, "primary", False):
+            primary_candidates.append(pid)
+    if not new_profiles:
+        raise HTTPException(400, "没有可保存的 LLM 配置")
+    if len(primary_candidates) > 1:
+        raise HTTPException(400, "只能选择一个主 LLM 配置")
+    new_ids = {profile["id"] for profile in new_profiles}
+    primary = (primary_candidates[0] if primary_candidates else
+               previous_primary if previous_primary in new_ids else new_profiles[0]["id"])
+    primary_profile = next(profile for profile in new_profiles if profile["id"] == primary)
+    _write_env_direct({"EASEL_DIRECT_API_BASE_URL": primary_profile["baseUrl"],
+                       "EASEL_DIRECT_API_MODEL": primary_profile["model"],
+                       "EASEL_DIRECT_API_KEY": primary_profile["key"]})
+    _save_llm_profiles(new_profiles, primary)
+    from easel.dsh_model import sync_patch
+    try:
+        sync_patch(PROJECT_ROOT, read_settings(ENV_FILE), outputs=OUTPUTS_DIR)
+    except OSError:
+        pass
+    note = ("统一模型配置已保存，并已同步到 DeepSeek Harness（下一轮生效）"
+            if runtime == "deepseek" else "API 直连配置已保存，下一轮生效")
+    response = {"ok": True, "note": note}
+    response.update(_model_channels())
+    return response
+
+
 def _model_channels(runtime: str | None = None) -> dict:
     env = _read_env()
     primary = ""
     selected = runtime if runtime is not None else _harness_settings()["runtime"]
     direct = _unified_model_runtime(selected)
+    direct_profiles: list[dict] = []
+    direct_primary_id = "default"
     if direct:
         env = read_settings(ENV_FILE)
-        primary = f"direct-api/{env.get('EASEL_DIRECT_API_MODEL', '')}"
-    direct_ready = False
-    if direct:
-        try:
-            api_config(env)
-            direct_ready = True
-        except DirectAPIError:
-            pass
+        direct_profiles, direct_primary_id = _llm_profiles()
+        primary_profile = next((profile for profile in direct_profiles
+                                if profile["id"] == direct_primary_id), direct_profiles[0])
+        primary_slot = "direct-api" if primary_profile["id"] == "default" else "llm"
+        primary = f"{primary_slot}/{primary_profile.get('model', '')}"
 
     chat_rows = []
     ob = (env.get("OPENAI_BASE_URL") or "").strip()
     om = (env.get("OPENAI_MODEL") or "").strip()
     ok_key = _is_set(env.get("OPENAI_API_KEY"))
     if direct:
-        chat_rows.append({
-            "slot": "direct-api", "order": 1,
-            "name": "统一模型配置" if selected == "deepseek" else "本地 / 内网 API 直连",
-            "sub": "同步到 DeepSeek Harness" if selected == "deepseek" else "独立直连配置",
-            "type": "openai",
-            "model": env.get("EASEL_DIRECT_API_MODEL", "").strip(),
-            "baseUrl": env.get("EASEL_DIRECT_API_BASE_URL", "").strip(),
-            "keyMasked": _mask_key(env.get("EASEL_DIRECT_API_KEY", "")),
-            "role": "主", "result": "已配置" if direct_ready else "缺配置",
-        })
+        chat_rows.extend(_llm_profile_row(profile, index + 1, direct_primary_id, selected)
+                         for index, profile in enumerate(direct_profiles))
     elif ob or ok_key:
         chat_rows.append({
             "slot": "openai", "order": 1, "name": "deepseek",
@@ -1564,7 +1756,8 @@ async def api_harness_settings():
     config = _harness_settings()
     agents = await asyncio.to_thread(lambda: [harnesses.describe(runtime) for runtime in harness_store.IDS])
     return {**config, "agents": agents,
-            "locked": "EASEL_AGENT_RUNTIME" in read_settings(ENV_FILE)}
+            "locked": "EASEL_AGENT_RUNTIME" in read_settings(ENV_FILE),
+            "packageJob": _harness_package_job_snapshot()}
 
 
 @app.post("/api/settings/harness")
@@ -1599,10 +1792,30 @@ async def api_harness_settings_save(req: HarnessSettingsRequest):
 
 
 _HARNESS_PKG_LOCK = threading.Lock()
+_HARNESS_PKG_JOB_ID: str | None = None
+
+
+def _harness_package_job_snapshot() -> dict | None:
+    """正在运行的底座 CLI 安装/更新/卸载任务快照；没有则返回 None。"""
+    job_id = _HARNESS_PKG_JOB_ID
+    job = _ENV_JOBS.get(job_id) if job_id else None
+    if job is None:
+        return None
+    return {"jobId": job["jobId"], "id": job["id"], "action": job["action"],
+            "state": job["state"], "lines": list(job.get("lines") or []),
+            "result": job.get("result"), "started": job.get("started"),
+            "ended": job.get("ended")}
+
+
+@app.get("/api/settings/harness/package-job")
+async def api_harness_package_job():
+    """返回当前进行中的底座安装/更新/卸载任务，供刷新页面或 409 后接续轮询。"""
+    return {"job": _harness_package_job_snapshot()}
 
 
 def _start_harness_package_job(runtime: str, action: str) -> dict:
     """在后台线程安装/更新/卸载底座 CLI（npm），任务状态复用 /api/env/job/{id} 查询。"""
+    global _HARNESS_PKG_JOB_ID
     from easel.harnesses import manager
     if action not in ("install", "update", "uninstall"):
         raise HTTPException(400, "未知的底座操作")
@@ -1611,7 +1824,7 @@ def _start_harness_package_job(runtime: str, action: str) -> dict:
     if action == "uninstall" and _harness_settings()["runtime"] == runtime:
         raise HTTPException(409, "当前正在使用该底座，请先切换到其它底座或仅聊天模式后再卸载")
     if not _HARNESS_PKG_LOCK.acquire(blocking=False):
-        raise HTTPException(409, "已有底座安装/卸载任务正在进行，请稍候")
+        raise HTTPException(409, "已有底座安装/更新/卸载任务正在进行，请稍候")
     started = False
     try:
         job_id = uuid.uuid4().hex[:16]
@@ -1622,8 +1835,10 @@ def _start_harness_package_job(runtime: str, action: str) -> dict:
         job = {"jobId": job_id, "id": runtime, "action": action, "state": "running",
                "lines": [], "result": None, "started": int(time.time()), "ended": None}
         _ENV_JOBS[job_id] = job
+        _HARNESS_PKG_JOB_ID = job_id
 
         def _run() -> None:
+            global _HARNESS_PKG_JOB_ID
             lines: list[str] = []
             try:
                 def log(line: str) -> None:
@@ -1647,6 +1862,8 @@ def _start_harness_package_job(runtime: str, action: str) -> dict:
                                  "detail": f"{type(error).__name__}: {error}"}
             finally:
                 job["ended"] = int(time.time())
+                if _HARNESS_PKG_JOB_ID == job_id:
+                    _HARNESS_PKG_JOB_ID = None
                 _HARNESS_PKG_LOCK.release()
 
         threading.Thread(target=_run, daemon=True).start()
@@ -1654,6 +1871,7 @@ def _start_harness_package_job(runtime: str, action: str) -> dict:
         return {"jobId": job_id, "id": runtime, "action": action, "state": "running"}
     finally:
         if not started:
+            _HARNESS_PKG_JOB_ID = None
             _HARNESS_PKG_LOCK.release()
 
 
@@ -1791,7 +2009,7 @@ class ProxyRequest(BaseModel):
 async def api_settings_proxy_get():
     """读取网络代理配置：source=env（启动环境固定，设置页只读）/ envfile（.env 持久化）/ none。"""
     proxy = _easel_proxy()
-    source = 'env' if 'EASEL_PROXY' in os.environ else ('envfile' if proxy else 'none')
+    source = 'env' if _env_pinned_by_process('EASEL_PROXY') else ('envfile' if proxy else 'none')
     return {'proxy': proxy, 'source': source}
 
 
@@ -1799,7 +2017,7 @@ async def api_settings_proxy_get():
 async def api_settings_proxy_save(req: ProxyRequest):
     """保存/清除网络代理（写 .env 的 EASEL_PROXY，空串=清除）。
     立即生效：登录/发布/热点等子进程每次启动都经 _proxy_env 重新解析，无需重启服务。"""
-    if 'EASEL_PROXY' in os.environ:
+    if _env_pinned_by_process('EASEL_PROXY'):
         raise HTTPException(409, '启动环境已指定 EASEL_PROXY，设置页无法覆盖；请改启动环境后重启')
     proxy = (req.proxy or '').strip()
     if proxy:
@@ -1848,8 +2066,9 @@ async def api_harness_models(runtime: str):
 
 
 def _write_env_direct(updates: dict[str, str]) -> None:
-    """后端受控键位专用：就地更新/追加 .env（不做 allowlist 过滤，仅服务端固定映射调用）。原子写。"""
-    updates = {k: v for k, v in updates.items() if k and v.strip() != ''}
+    """后端受控键位专用：就地更新/追加 .env（不做 allowlist 过滤，仅服务端固定映射调用）。原子写。
+    空串表示删除该行并清除进程环境中的旧值（用于切换为 keyless 主配置）。"""
+    updates = {k: v for k, v in updates.items() if k}
     if not updates:
         return
     _guard_env_values(updates)
@@ -1865,10 +2084,13 @@ def _write_env_direct(updates: dict[str, str]) -> None:
                 matched = k
         if matched is not None:
             seen.add(matched)
-            out.append(f'{matched}={updates[matched]}')
+            val = updates[matched]
+            if val.strip() == '':
+                continue
+            out.append(f'{matched}={val}')
             continue
         out.append(line)
-    appended = [f'{k}={v}' for k, v in updates.items() if k not in seen]
+    appended = [f'{k}={v}' for k, v in updates.items() if k not in seen and v.strip() != '']
     if appended:
         if out and out[-1].strip() != '':
             out.append('')
@@ -1877,9 +2099,13 @@ def _write_env_direct(updates: dict[str, str]) -> None:
     tmp = ENV_FILE.with_suffix('.env.tmp')
     tmp.write_text('\n'.join(out) + '\n', encoding='utf-8')
     tmp.replace(ENV_FILE)
+    # 清掉启动时由 EnvironmentFile 注入的旧 .env 副本，让本次写入立即成为生效来源。
+    for key in updates:
+        os.environ.pop(key, None)
 
 
 class ModelSaveRow(BaseModel):
+    id: str = ""
     slot: str = ""
     name: str = ""
     model: str = ""
@@ -1907,12 +2133,12 @@ async def api_settings_models_save(req: ModelSaveRequest):
     if ch0 == "chat" and not _unified_model_runtime(runtime):
         raise HTTPException(409, "当前底座使用原生认证；模型覆盖请在 Agent 底座设置中保存")
     direct = _unified_model_runtime(runtime)
-    if direct and ch0 == "chat" and any(row.slot != "direct-api" for row in req.rows):
-        raise HTTPException(400, "API 直连模式请使用独立的 API 直连通道")
-    if any(row.slot == "direct-api" for row in req.rows) and not (direct and ch0 == "chat"):
+    if direct and ch0 == "chat" and any(row.slot not in ("direct-api", "llm") for row in req.rows):
+        raise HTTPException(400, "不支持的 LLM 配置行")
+    if any(row.slot in ("direct-api", "llm") for row in req.rows) and not (direct and ch0 == "chat"):
         raise HTTPException(400, "请先切换到 API 直连模式再保存直连配置")
     if direct and ch0 == "chat" and any(
-            name in os.environ for name in (
+            _env_pinned_by_process(name) for name in (
                 "EASEL_DIRECT_API_BASE_URL", "EASEL_DIRECT_API_MODEL", "EASEL_DIRECT_API_KEY")):
         raise HTTPException(409, "运行环境已指定直连配置，请修改启动环境后重启")
     if ch0 in ("speech", "image", "video", "music"):
@@ -1964,6 +2190,9 @@ async def api_settings_models_save(req: ModelSaveRequest):
         _resp0 = {"ok": True, "note": ""}
         _resp0.update(_model_channels())
         return _resp0
+
+    if ch0 == "chat" and direct:
+        return _save_chat_llm_rows(req.rows)
 
     updates: dict[str, str] = {}
     is_chat = (req.channel or '').strip() == 'chat'
@@ -2041,6 +2270,7 @@ class ModelsFetchRequest(BaseModel):
     key: str = ""
     protocol: str = "openai"  # openai | anthropic
     slot: str = ""
+    id: str = ""  # LLM profile id（slot='llm' 时用它查已存凭据）
     name: str = ""  # 自定义供应商的 provider 名（slot='custom' 时用它查已存凭据）
 
 
@@ -2066,14 +2296,29 @@ async def api_models_available(req: ModelsFetchRequest):
     slot = (req.slot or "").strip()
     # 草稿没填 key 时，回落到该槽位已存的值（只在内存里用，不回显、不记日志）。
     if not key and slot:
-        _env = read_settings(ENV_FILE) if _unified_model_runtime() else _read_env()
-        _bk, _kk = _FETCH_KEY_BY_SLOT.get(slot, ("", ""))
-        _b, _k = _env.get(_bk, ""), _env.get(_kk, "")
-        key = (_k or "").strip()
-        if slot == "direct-api" and key and base and base != (_b or "").strip().rstrip("/"):
-            raise HTTPException(400, "更换根地址时必须重新填写 Key，不能把已存 Key 发给其他地址")
-        if not base and _b:
-            base = _b.strip().rstrip("/")
+        if slot == "llm" and _unified_model_runtime():
+            profiles, _ = _llm_profiles()
+            name_key = (req.name or "").strip().lower()
+            match = next((profile for profile in profiles
+                          if profile["id"] != "default" and (
+                              (req.id and profile["id"] == req.id)
+                              or (not req.id and name_key and profile["name"].lower() == name_key))), None)
+            if match:
+                stored_base = match["baseUrl"].rstrip("/")
+                if base and base != stored_base:
+                    raise HTTPException(400, "更换根地址时必须重新填写 Key，不能把已存 Key 发给其他地址")
+                key = match["key"]
+                if not base:
+                    base = stored_base
+        else:
+            _env = read_settings(ENV_FILE) if _unified_model_runtime() else _read_env()
+            _bk, _kk = _FETCH_KEY_BY_SLOT.get(slot, ("", ""))
+            _b, _k = _env.get(_bk, ""), _env.get(_kk, "")
+            key = (_k or "").strip()
+            if slot == "direct-api" and key and base and base != (_b or "").strip().rstrip("/"):
+                raise HTTPException(400, "更换根地址时必须重新填写 Key，不能把已存 Key 发给其他地址")
+            if not base and _b:
+                base = _b.strip().rstrip("/")
     if not base:
         raise HTTPException(400, "Base URL 不能为空")
     if not _valid_base_url(base):
@@ -2081,7 +2326,7 @@ async def api_models_available(req: ModelsFetchRequest):
     if not _model_target_allowed(base, slot):
         raise HTTPException(400, "目标指向本机/内网地址，已拒绝（避免把 API Key 发给内网服务）")
 
-    anthropic = slot != "direct-api" and (req.protocol or "").strip().lower() == "anthropic"
+    anthropic = slot not in ("direct-api", "llm") and (req.protocol or "").strip().lower() == "anthropic"
     if anthropic:
         url = base + "/v1/models"
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01",
@@ -2095,7 +2340,7 @@ async def api_models_available(req: ModelsFetchRequest):
             return None
 
     handlers = [_NoRedirect]
-    if slot == "direct-api" and _unified_model_runtime() and base == read_settings(ENV_FILE).get("EASEL_DIRECT_API_BASE_URL", "").strip().rstrip("/"):
+    if slot in ("direct-api", "llm") and _unified_model_runtime() and base in _llm_configured_bases():
         handlers.append(urllib.request.ProxyHandler({}))
     _opener = urllib.request.build_opener(*handlers)
 
@@ -2135,10 +2380,15 @@ async def api_models_selftest(req: SelftestRequest):
     # (base, key, 是否为 Anthropic Messages 协议, slot)。协议决定鉴权头与路径：
     # Anthropic 是 x-api-key + /v1/models，OpenAI 兼容是 Bearer + /models。
     targets: list[tuple[str, str, bool, str]] = []
+    configured_bases: set[str] = set()
     if channel in ("chat", "all"):
         if direct:
-            chat_targets = ((env.get("EASEL_DIRECT_API_BASE_URL", ""),
-                             env.get("EASEL_DIRECT_API_KEY", ""), False, "direct-api"),)
+            profiles, _ = _llm_profiles()
+            configured_bases = {profile["baseUrl"].rstrip("/") for profile in profiles if profile.get("baseUrl")}
+            chat_targets = tuple(
+                (profile.get("baseUrl", ""), profile.get("key", ""), False,
+                 "direct-api" if profile["id"] == "default" else "llm")
+                for profile in profiles)
         else:
             chat_targets = (
                 (env.get("ANTHROPIC_BASE_URL", ""), env.get("ANTHROPIC_API_KEY", ""), True, "anthropic"),
@@ -2183,7 +2433,7 @@ async def api_models_selftest(req: SelftestRequest):
                 headers = {"Authorization": f"Bearer {key}"} if key else {}
                 rq = urllib.request.Request(base + "/models", headers=headers)
             opener = _opener
-            if slot == "direct-api" and base == env.get("EASEL_DIRECT_API_BASE_URL", "").strip().rstrip("/"):
+            if slot in ("direct-api", "llm") and base.rstrip("/") in configured_bases:
                 opener = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}))
             with opener.open(rq, timeout=15) as resp:
                 return {"baseUrl": base, "ok": resp.status == 200, "ms": int((time.time() - t0) * 1000)}
@@ -5155,6 +5405,12 @@ async def api_deploy_latest_op():
 async def api_deploy_logs(lines: int = 200):
     from easel import deploy_ops
     return await asyncio.to_thread(deploy_ops.read_logs, lines)
+
+
+# Agent API（/api/agent/*，X-Easel-Token 鉴权，供 dsh 插件等外部 agent 调用）
+from easel.agent_api import router as agent_router  # noqa: E402
+
+app.include_router(agent_router)
 
 
 if __name__ == "__main__":

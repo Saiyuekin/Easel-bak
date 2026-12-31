@@ -407,3 +407,19 @@ def test_scheduler_sidecar_stops_when_lock_is_held(monkeypatch, tmp_path):
         time.sleep(0.02)
     sidecar.stop()
     assert calls and calls[0][:3] == [cli.sys.executable, "-m", "easel.automation.scheduler"]
+
+
+def test_build_env_prefers_dotenv_llm_config_over_stale_process_env(tmp_path, monkeypatch):
+    (tmp_path / ".env").write_text(
+        "EASEL_DIRECT_API_BASE_URL=https://gateway.example/v1\n"
+        "EASEL_DIRECT_API_MODEL=new-model\n"
+        "EASEL_DIRECT_API_KEY=new-secret\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("EASEL_DIRECT_API_BASE_URL", "https://old.example/v1")
+    monkeypatch.setenv("EASEL_DIRECT_API_MODEL", "old-model")
+    monkeypatch.setenv("EASEL_DIRECT_API_KEY", "old-secret")
+    env = runner._build_env(tmp_path)
+    assert env["EASEL_DIRECT_API_BASE_URL"] == "https://gateway.example/v1"
+    assert env["EASEL_DIRECT_API_MODEL"] == "new-model"
+    assert env["EASEL_DIRECT_API_KEY"] == "new-secret"

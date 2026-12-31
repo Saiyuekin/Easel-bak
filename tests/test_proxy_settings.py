@@ -75,6 +75,26 @@ def test_env_var_pins_proxy_readonly(env_tmp, monkeypatch):
     assert r.status_code == 409, "启动环境固定时代理只读"
 
 
+def test_process_env_mirroring_dotenv_does_not_lock_proxy(env_tmp):
+    """systemd EnvironmentFile 注入与 .env 同值的副本不应把代理设置锁成只读。"""
+    import os
+    from fastapi.testclient import TestClient
+    env_tmp.write_text("EASEL_PROXY=http://127.0.0.1:7890\n", encoding="utf-8")
+    os.environ["EASEL_PROXY"] = "http://127.0.0.1:7890"
+    try:
+        with TestClient(web.app, base_url="http://127.0.0.1:7860",
+                        headers={"Origin": "http://127.0.0.1:7860"}) as client:
+            assert client.get("/api/settings/proxy").json() == {
+                "proxy": "http://127.0.0.1:7890", "source": "envfile"}
+            r = client.post("/api/settings/proxy", json={"proxy": "http://127.0.0.1:7891"})
+            assert r.status_code == 200, r.text
+            assert client.get("/api/settings/proxy").json() == {
+                "proxy": "http://127.0.0.1:7891", "source": "envfile"}
+            assert "EASEL_PROXY" not in os.environ
+    finally:
+        os.environ.pop("EASEL_PROXY", None)
+
+
 @pytest.mark.parametrize('bad', ['http://127.0.0.1:0', 'http://127.0.0.1:99999', 'http://127.0.0.1:abc',
                               'http://127.0.0.1/path', 'http://127.0.0.1?x=1', 'http://127.0.0.1#x',
                               'http://127.0.0.1/\nheader', 'http://127.0.0.1\\evil'])

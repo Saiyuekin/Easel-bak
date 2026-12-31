@@ -152,6 +152,10 @@ dsh 版本仍可用 `EASEL_DSH_VERSION` 显式固定。
 `EASEL_DIRECT_API_BASE_URL` / `EASEL_DIRECT_API_MODEL` / `EASEL_DIRECT_API_KEY`，支持任意
 OpenAI 兼容网关，无需鉴权的本地网关可留空 Key），仅聊天模式与 DeepSeek Harness 会同时生效：
 
+- 支持配置多个 LLM：点击「+ 添加 LLM」新增配置，点击行尾「主/备」选择主配置；配置列表保存在
+  `outputs/_harness/llm.json`（Key 仅服务端保存，接口只返回脱敏值），主配置自动同步到 `.env`
+  的 `EASEL_DIRECT_API_*`。切换主配置后下一轮对话/dsh 立即使用新配置，无需重启 Easel 或 dsh。
+
 - 保存时 Easel 在 `outputs/_harness/dsh-model.patch.yml` 生成 dsh 配置覆盖层（位于
   `EASEL_OUTPUTS_DIR` 配置的目录下），每次 `DeepSeekAdapter.run` 启动 dsh 前也会按当前配置
   重新校验/生成；dsh 以 `dsh --profile acp --patch <该文件>` 启动。
@@ -166,7 +170,9 @@ OpenAI 兼容网关，无需鉴权的本地网关可留空 Key），仅聊天模
   与 `profiles/<profile>/cordis.patch.yml`）；仍可直接运行 `dsh web` → 设置 → 模型 用原生方式配置。
 - Agent 底座设置中的「模型覆盖」在 DeepSeek Harness 下也会并入覆盖层的 `acp.model` 与
   `models` 列表，而不是发起 `session/set_config_option`。
-- 模型/根地址/Key 保存后在下一轮对话生效，无需重启 Easel。
+- 模型/根地址/Key 保存后在下一轮对话生效，无需重启 Easel；保存时会清掉 systemd
+  `EnvironmentFile` 启动时注入的旧 `.env` 副本，调度器/自动化 runner 也以 `.env` 中的
+  模型配置为准，因此 Ubuntu 的 `deploy.sh` systemd 部署同样立即生效。
 
 协议差异说明：dsh 实现标准 ACP 的 `session/resume`（能力声明
 `sessionCapabilities.resume`），而不是 OpenCode / Hermes 走的旧路径 `session/load`
